@@ -19,7 +19,7 @@ Na primeira vez ele baixa as dependências e o [Stockfish 19](https://stockfishc
 - **Explicar:** vantagens, problemas, ameaças e plano da posição.
 - **Checkpoints e variantes:** marque um momento da partida e jogue outras continuações a partir dele. A original não muda.
 - **Revisão:** precisão, gráfico da partida e os momentos decisivos. Seus erros viram problemas.
-- **Problemas:** táticas conferidas pelo Stockfish, com revisão espaçada.
+- **Problemas:** táticas conferidas pelo Stockfish, com revisão espaçada. Se você erra, o tabuleiro mostra a resposta do adversário e volta para nova tentativa.
 - **Aberturas e finais:** doze linhas para aprender e memorizar, e oito finais essenciais.
 - **Progresso:** evolução da precisão, desempenho por fase, tipos de erro mais comuns, pontos fortes, pontos a melhorar e um diário de treino.
 - **Análise:** tabuleiro livre com o motor, importação de PGN e FEN.

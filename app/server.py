@@ -1005,7 +1005,7 @@ def api_solve(sid: str, req: MoveRequest) -> Dict[str, Any]:
     after.push(move)
     expected = move.uci() == item["solution"][s["step"]]
     alternative = False
-    text = None
+    refutation: Dict[str, Any] = {}
     if not expected:
         alternative = after.is_checkmate()
         if not alternative:
@@ -1013,11 +1013,8 @@ def api_solve(sid: str, req: MoveRequest) -> Dict[str, Any]:
             fb = coach.judge(board, move, before_a, after_a)
             if item["theme"] == "mine" and fb["loss"] < 3 and fb["code"] not in coach.BAD:
                 alternative = True
-            elif after_a["game_over"]:
-                text = "Esse lance empata a partida."
             else:
-                answer = coach.fig(after_a["lines"][0]["pv_san"][0], after.turn)
-                text = f"{coach.fig(board.san(move), board.turn)} não resolve. O adversário responde {answer}."
+                refutation = coach.refute(board, move, after_a)
     with store.LOCK:
         fresh = editable(sid)
         if (fresh["index"], fresh["step"], fresh["solved_current"]) != (s["index"], s["step"], s["solved_current"]):
@@ -1026,7 +1023,7 @@ def api_solve(sid: str, req: MoveRequest) -> Dict[str, Any]:
         if not expected and not alternative:
             s["failed"] = True
             store.save_session(s)
-            return view(s, correct=False, text=text)
+            return view(s, correct=False, **refutation)
         frames = [{"uci": move.uci(), "fen": after.fen()}]
         if alternative:
             done = True

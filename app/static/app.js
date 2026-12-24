@@ -473,11 +473,37 @@ class Screen {
     await this.run(async () => {
       const n = await this.act("/solve", { uci, ply: this.s.step });
       this.s = n;
-      if (!n.correct) { sound("bad"); this.note = { code: "mistake", label: "Tente de novo", text: n.text }; return; }
+      if (!n.correct) { sound("bad"); this.refutation = n; await this.showRefutation(); return; }
+      this.refutation = null;
       sound(n.solved_current ? "good" : "move");
       this.note = n.solved_current ? { code: "best", label: n.failed ? "Agora sim" : "Resolvido", text: n.text } : { code: "good", label: "Certo, continue", text: "Procure o próximo lance." };
       await this.playFrames(n.frames);
     });
+  }
+  // Mostra a resposta do adversário, volta até o ponto do erro e libera nova tentativa.
+  async showRefutation() {
+    const { frames, text } = this.refutation, start = { fen: this.s.position.fen, uci: this.s.puzzle.last };
+    const demo = (this.demo = { frames, at: 0, text });
+    const pause = async ms => { for (let t = 0; t < ms && !demo.skip && this.alive; t += 50) await wait(50); };
+    const show = (f, arrow) => this.board.set({ fen: f.fen, orientation: this.orientation, last: f.uci, arrows: arrow ? [{ uci: f.uci, color: "#f0605a" }] : [] });
+    this.hint = null; this.arrows = [];
+    for (let i = 0; i < frames.length; i++) {
+      if (demo.skip || !this.alive) break;
+      demo.at = i;
+      show(frames[i], i % 2 === 1);
+      if (i) moveSound(frames[i].san);
+      this.drawSide();
+      await pause(i ? 1300 : 700);
+    }
+    if (!this.alive) return;
+    await pause(900);
+    demo.back = true;
+    this.drawSide();
+    for (let i = demo.at - 1; i >= 0 && !demo.skip && this.alive; i--) { show(frames[i]); await pause(350); }
+    if (!this.alive) return;
+    show(start);
+    this.demo = null;
+    this.note = { code: "mistake", label: "Tente de novo", text };
   }
   async playFrames(frames) {
     for (const [i, f] of frames.entries()) {
@@ -488,6 +514,7 @@ class Screen {
   }
   reveal() {
     return this.run(async () => {
+      this.refutation = null;
       this.hint = null; this.arrows = [];
       const n = await this.act("/reveal"); this.s = n;
       this.note = { code: "book", label: "Solução", text: n.text };
@@ -497,6 +524,7 @@ class Screen {
   }
   next() {
     return this.run(async () => {
+      this.refutation = null;
       this.s = await this.act("/next"); this.note = this.hint = null; this.arrows = [];
       this.orientation = this.s.puzzle.color;
     });
@@ -682,7 +710,7 @@ class Screen {
     const acts = {
       hint: () => this.askHint(), explain: () => this.explain(), undo: () => this.undo(), resign: () => this.resign(),
       flip: () => { this.orientation = other(this.orientation); this.draw(); }, flag: () => this.checkpoint(), branch: () => this.branch(this.ply),
-      analyse: () => this.analyseFrom(this.ply), review: () => this.review(), mistake: () => this.nextMistake(), reveal: () => this.reveal(), next: () => this.next(),
+      analyse: () => this.analyseFrom(this.ply), review: () => this.review(), mistake: () => this.nextMistake(), replay: () => this.run(() => this.showRefutation()), skip: () => { if (this.demo) this.demo.skip = true; }, reveal: () => this.reveal(), next: () => this.next(),
       first: () => this.go(0), prev: () => this.go(this.ply - 1), fwd: () => this.go(this.ply + 1), last: () => this.go(s.moves.length),
       eval: () => { prefs.set("eval", !prefs.get("eval", false)); this.draw(); },
       train: () => start({ kind: "puzzles", source: "mine", count: 10, game: s.id }),
@@ -750,7 +778,16 @@ class Screen {
     }
     const turn = `Você joga de ${COLOR[s.puzzle.color]}`;
     const lead = s.puzzle.played ? `Na partida você jogou ${s.puzzle.played}. Encontre um lance melhor.` : "Encontre o melhor lance.";
-    const box = this.hint && !s.solved_current ? this.speech("Dica", this.hint.text) : this.note ? this.speech(h`${tag(this.note.code)} ${this.note.label}`, this.note.text) : this.speech(turn, lead, "", pieceUrl(s.puzzle.color === "white" ? "wK" : "bK"));
+    const sequence = (frames, at) => h`<p class="sequence">${frames.map((f, i) => h`<span class="${i === at ? "on" : ""}">${f.san}</span>`)}</p>`;
+    if (this.demo) {
+      const d = this.demo;
+      put(side, h`<header><h2>${s.puzzle.theme}</h2><p class="muted small">Problema ${s.index + 1} de ${s.total}</p></header>
+        <div class="scroll">${this.speech(h`${tag("mistake")} ${d.back ? "Voltando para você tentar de novo" : "Veja o que acontece"}`, d.text, sequence(d.frames, d.back ? -1 : d.at))}<div class="block">${dots}${legend}</div></div>
+        <footer><button data-a="skip">Pular</button></footer>`);
+      return;
+    }
+    const again = this.refutation && !s.solved_current ? h`${sequence(this.refutation.frames, -1)}<div class="row"><button data-a="replay">Ver de novo</button></div>` : "";
+    const box = this.hint && !s.solved_current ? this.speech("Dica", this.hint.text) : this.note ? this.speech(h`${tag(this.note.code)} ${this.note.label}`, this.note.text, again) : this.speech(turn, lead, "", pieceUrl(s.puzzle.color === "white" ? "wK" : "bK"));
     put(side, h`<header><h2>${s.puzzle.theme}</h2><p class="muted small">Problema ${s.index + 1} de ${s.total}</p></header>
       <div class="scroll">${box}<div class="block">${dots}${legend}</div></div>
       <footer>${s.solved_current ? h`<button class="primary big" data-a="next">${s.index + 1 < s.total ? "Próximo" : "Ver resultado"}</button>` :

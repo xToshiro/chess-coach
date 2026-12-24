@@ -249,6 +249,45 @@ def _explain_bad(
     return "positional", f"{foe} {'responde' if you else 'respondem'} {reply}, que {reply_text}."
 
 
+def refute(board: chess.Board, move: chess.Move, after: Dict[str, Any]) -> Dict[str, Any]:
+    """Mostra o que acontece depois de um lance errado, sem revelar a solução.
+
+    `after` é a análise da posição depois do lance. Devolve o texto e a sequência,
+    que começa pelo próprio lance do usuário.
+    """
+    color = board.turn
+    line = board.copy(stack=False)
+    san = fig(line.san(move), color)
+    line.push(move)
+    frames = [{"uci": move.uci(), "san": san, "fen": line.fen()}]
+    if after["game_over"]:
+        return {"text": f"{san} empata a partida.", "frames": frames}
+
+    pv = after["lines"][0]["pv_uci"]
+    reply = chess.Move.from_uci(pv[0])
+    reply_san = fig(line.san(reply), line.turn)
+    mate = _mate_for(after["score"], color)
+    gain, victim = capture_gain(line, pv)
+    taken = board.piece_type_at(move.to_square)
+    if mate and mate < 0:
+        text = f"{san} permite xeque-mate em {-mate}, começando com {reply_san}."
+    elif mate:
+        text = f"{san} ainda ganha, mas demora mais. O adversário responde {reply_san}."
+    elif victim and gain - (VALUES[taken] if taken else 0) >= 1:
+        text = f"Depois de {san}, {reply_san} ganha {your(victim)}."
+    else:
+        text = f"{san} não resolve. O adversário responde {reply_san}, que {describe(line, reply)}."
+
+    # Até o mate, quando ele é curto; senão, dois lances do adversário bastam para ver a ideia.
+    plies = min(2 * -mate - 1, 7) if mate and mate < 0 else 3
+    for uci in pv[:plies]:
+        nxt = chess.Move.from_uci(uci)
+        frames.append({"uci": uci, "san": fig(line.san(nxt), line.turn)})
+        line.push(nxt)
+        frames[-1]["fen"] = line.fen()
+    return {"text": text, "frames": frames}
+
+
 def hint(board: chess.Board, analysis: Dict[str, Any], level: int) -> Dict[str, Any]:
     """Dica em dois passos: primeiro a peça, depois o lance."""
     best = chess.Move.from_uci(analysis["best_move"])

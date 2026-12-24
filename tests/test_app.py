@@ -165,6 +165,23 @@ class TrainingTest(unittest.TestCase):
         r = srv.api_solve(s["id"], srv.MoveRequest(uci=uci, ply=0))["results"][0]
         self.assertEqual((r["ok"], r["how"]), (False, "helped"))
 
+    def test_wrong_move_shows_the_reply_without_the_solution(self):
+        for level in (1, 2, 3, 4):
+            s = create(kind="puzzles", count=1, level=level)
+            solution = store.load_session(s["id"])["queue"][0]["solution"][0]
+            board = chess.Board(s["position"]["fen"])
+            for wrong in [m.uci() for m in board.legal_moves if m.uci() != solution][:3]:
+                r = srv.api_solve(s["id"], srv.MoveRequest(uci=wrong, ply=0))
+                if r["correct"]:
+                    break  # outro xeque-mate também vale
+                line = chess.Board(s["position"]["fen"])
+                for f in r["frames"]:
+                    line.push_uci(f["uci"])
+                    self.assertEqual(line.fen(), f["fen"])
+                self.assertEqual(r["frames"][0]["uci"], wrong)
+                self.assertNotIn("elhor era", r["text"])
+                self.assertEqual(r["position"]["fen"], s["position"]["fen"])
+
     def test_explain(self):
         r = srv.api_explain(srv.ExplainRequest(fen="r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3", color="black"))
         self.assertIn("mate", r["threat"])
