@@ -20,9 +20,9 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import coach, lan, progress, store
+from app import coach, lan, progress, rating, store
 from app.books import OpeningDatabase, PolyglotManager
-from app.content import BOTS, ENDGAMES, OPENINGS, PROFILES
+from app.content import BOTS, ENDGAMES, OPENINGS, PROFILES, TIMES
 from app.engine import EngineManager
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -36,6 +36,7 @@ engine_mgr = EngineManager()
 PACK: Dict[str, Dict[str, Any]] = {
     p["id"]: p for p in (json.loads(PUZZLES_PATH.read_text(encoding="utf-8")) if PUZZLES_PATH.exists() else [])
 }
+TIME_BY_ID = {t["id"]: t for t in TIMES}
 BOT_BY_ID = {b["id"]: b for b in BOTS}
 OPENING_BY_ID = {o["id"]: o for o in OPENINGS}
 for _o in OPENINGS:  # posição final da linha, para a miniatura
@@ -82,9 +83,9 @@ def other_side(color: str) -> str:
     return "black" if color == "white" else "white"
 
 
-def parse_fen(fen: str) -> chess.Board:
+def parse_fen(fen: str, chess960: bool = False) -> chess.Board:
     try:
-        board = chess.Board(fen)
+        board = chess.Board(fen, chess960=chess960)
     except ValueError:
         raise bad("FEN inválido.")
     if not board.is_valid():
@@ -93,10 +94,69 @@ def parse_fen(fen: str) -> chess.Board:
 
 
 def board_at(s: Dict[str, Any], ply: Optional[int] = None) -> chess.Board:
-    board = chess.Board(s["initial_fen"])
+    board = chess.Board(s["initial_fen"], chess960=s.get("chess960", False))
     for m in s["moves"][:ply]:
         board.push_uci(m["uci"])
     return board
+
+
+def setup_game(s: Dict[str, Any], time_id: str, chess960: bool) -> None:
+    """Ritmo e posição inicial de uma partida nova."""
+    pace = TIME_BY_ID.get(time_id)
+    if not pace:
+        raise bad("Ritmo de jogo desconhecido.")
+    s["time"], s["chess960"] = time_id, chess960
+    if chess960:
+        number = random.choice([n for n in range(960) if n != 518])  # 518 é a posição clássica
+        s["initial_fen"] = chess.Board.from_chess960_pos(number).fen()
+    if "initial" in pace:
+        s["clock"] = {"initial": pace["initial"], "inc": pace["inc"], "since": time.time(),
+                      "white": float(pace["initial"]), "black": float(pace["initial"])}
+    s["label"] = ", ".join(([pace["name"]] if "initial" in pace else []) + (["Chess960"] if chess960 else []))
+
+
+# --- Relógio -------------------------------------------------------------------
+
+
+def clock_view(s: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Tempo restante agora. O relógio parte depois do primeiro lance de cada lado."""
+    c = s.get("clock")
+    if not c:
+        return None
+    out = {"white": c["white"], "black": c["black"], "running": None}
+    absent = s["kind"] == "friend" and not (ROOM and ROOM.session == s["id"] and ROOM.guest)
+    if s["status"] == "active" and len(s["moves"]) >= 2 and not absent:
+        turn = other_side(s["moves"][-1]["color"])
+        out[turn] = max(0.0, c[turn] - (time.time() - c["since"]))
+        out["running"] = turn
+    return out
+
+
+def press_clock(s: Dict[str, Any], before: Optional[Dict[str, Any]]) -> None:
+    """Registra o tempo depois de um lance; `before` é o relógio logo antes dele."""
+    if not before:
+        return
+    c, mover = s["clock"], s["moves"][-1]["color"]
+    c["white"], c["black"], c["since"] = before["white"], before["black"], time.time()
+    if before["running"]:
+        c[mover] += c["inc"]
+    s["moves"][-1]["clock"] = {"white": c["white"], "black": c["black"]}
+
+
+def flag_fell(s: Dict[str, Any]) -> bool:
+    """Encerra e grava a partida se o tempo de quem joga acabou."""
+    c = clock_view(s)
+    if not c or not c["running"] or c[c["running"]] > 0:
+        return False
+    winner = other_side(c["running"])
+    if board_at(s).has_insufficient_material(winner == "white"):
+        end = {"result": "1/2-1/2", "winner": None, "reason": "tempo, sem material para dar mate"}
+    else:
+        end = {"result": "1-0" if winner == "white" else "0-1", "winner": winner, "reason": "tempo"}
+    s["clock"].update(white=c["white"], black=c["black"])
+    finish(s, end)
+    store.save_session(s)
+    return True
 
 
 def add_move(s: Dict[str, Any], board: chess.Board, move: chess.Move) -> None:
@@ -129,6 +189,16 @@ def outcome_of(board: chess.Board) -> Optional[Dict[str, Any]]:
 
 def legal_map(board: chess.Board) -> Dict[str, List[Dict[str, Any]]]:
     out: Dict[str, List[Dict[str, Any]]] = {}
+    if board.chess960:
+        # O roque é "rei toma a própria torre". Aceita também a casa final do rei, se não houver dúvida.
+        taken = {(m.from_square, m.to_square) for m in board.legal_moves}
+        for m in board.generate_castling_moves():
+            rank = chess.square_rank(m.from_square)
+            goal = chess.square(6 if chess.square_file(m.to_square) > chess.square_file(m.from_square) else 2, rank)
+            if goal != m.from_square and (m.from_square, goal) not in taken:
+                out.setdefault(chess.square_name(m.from_square), []).append(
+                    {"uci": m.uci(), "to": chess.square_name(goal), "promotion": None}
+                )
     for m in board.legal_moves:
         out.setdefault(chess.square_name(m.from_square), []).append(
             {
@@ -163,6 +233,19 @@ def finish(s: Dict[str, Any], end: Dict[str, Any]) -> None:
     s["outcome"] = end
     if s["kind"] == "endgame":
         s["success"] = end["winner"] == s["color"] or (s["goal"] == "draw" and end["winner"] is None)
+    if s.get("versus") and len(s["moves"]) >= 2:
+        score = 0.5 if end["winner"] is None else float(end["winner"] == s["color"])
+        key = rating.category(s.get("clock"), s.get("chess960", False))
+        s["rating"] = rate(key, BOT_BY_ID[s["bot"]]["rating"], 60, score, s["id"])
+
+
+def rate(key: str, rival: float, rival_rd: float, score: float, ref: str) -> Dict[str, Any]:
+    training = store.load_training()
+    profile = PROFILES.get(training["profile"] or "casual")
+    start = BOT_BY_ID[profile["bot"]]["rating"]  # palpite inicial pelo nível escolhido
+    change = rating.record(training["ratings"], key, start, rival, rival_rd, score, ref)
+    store.save_training(training)
+    return change
 
 
 def pgn_of(s: Dict[str, Any]) -> str:
@@ -188,12 +271,18 @@ def pgn_of(s: Dict[str, Any]) -> str:
     if s["initial_fen"] != chess.STARTING_FEN:
         game.headers["FEN"] = s["initial_fen"]
         game.headers["SetUp"] = "1"
+    if s.get("chess960"):
+        game.headers["Variant"] = "Chess960"
+    if s.get("clock"):
+        game.headers["TimeControl"] = f"{s['clock']['initial']}+{s['clock']['inc']}"
     node: chess.pgn.GameNode = game
     for m in s["moves"]:
         node = node.add_variation(chess.Move.from_uci(m["uci"]))
         fb = m.get("feedback")
         if fb and fb["code"] in coach.BAD:
             node.comment = f"{fb['label']}. {fb['text']}"
+        if m.get("clock"):
+            node.set_clock(m["clock"][m["color"]])
     return str(game)
 
 
@@ -213,6 +302,7 @@ def view(s: Dict[str, Any], **extra: Any) -> Dict[str, Any]:
         out["opening"] = opening_of(s)
         out["checkpoints"] = s.get("checkpoints", [])
         out["variations"] = variations(s["id"])
+        out["clock_now"] = clock_view(s)
     if s["kind"] == "opening":
         line = s["line"]
         ply = len(s["moves"])
@@ -236,7 +326,7 @@ def brief(s: Dict[str, Any]) -> Dict[str, Any]:
     out = {
         k: s.get(k)
         for k in ("id", "kind", "title", "status", "color", "created_at", "updated_at", "outcome", "success", "bot",
-                  "parent")
+                  "parent", "label", "versus")
     }
     out["view"] = s.get("color") or "white"  # lado de baixo na miniatura
     out["plies"] = len(s["moves"])
@@ -246,7 +336,10 @@ def brief(s: Dict[str, Any]) -> Dict[str, Any]:
         out["accuracy"] = s["summary"][s["color"]]["accuracy"]
     if s["kind"] == "puzzles":
         out["solved"] = sum(r["ok"] for r in s["results"])
-        out["total"] = len(s["queue"])
+        out["total"] = len(s["results"]) if s.get("rush") else len(s["queue"])
+        out["rush"] = bool(s.get("rush"))
+        if s.get("rush") and s["status"] == "active" and rush_left(s) <= 0:
+            out["status"] = "finished"
         out["fen"] = s["queue"][min(s["index"], len(s["queue"]) - 1)]["fen"]
         out["view"] = side(chess.Board(out["fen"]).turn)
     return out
@@ -303,7 +396,11 @@ class CreateRequest(BaseModel):
     moves: List[str] = Field(default_factory=list)
     count: int = 5
     level: Optional[int] = None
-    source: str = "mix"  # mix ou mine
+    source: str = "mix"  # mix, mine ou missed (os perdidos na sessão `game` contra o relógio)
+    rush: Optional[int] = None  # segundos, para resolver problemas contra o relógio
+    time: str = "none"
+    chess960: bool = False
+    versus: bool = False  # sem ajuda e valendo rating
     game: Optional[str] = None  # só os erros desta partida
 
 
@@ -332,6 +429,7 @@ class BranchRequest(BaseModel):
 class ExplainRequest(BaseModel):
     fen: str
     color: str = "white"
+    chess960: bool = False
     you: bool = True  # falso na análise livre, em que ninguém é "você"
 
 
@@ -339,6 +437,8 @@ class FriendRequest(BaseModel):
     name: str = Field(default="", max_length=60)
     color: str = "random"
     eval_bar: bool = False
+    time: str = "none"
+    chess960: bool = False
     address: Optional[str] = None
     session: Optional[str] = None  # reabre o convite de uma partida já criada
 
@@ -363,6 +463,7 @@ class ProfileRequest(BaseModel):
 
 class AnalyzeRequest(BaseModel):
     fen: str
+    chess960: bool = False
     time_limit: float = 0.8
 
 
@@ -403,7 +504,7 @@ def progress_overview(sessions: List[Dict[str, Any]], training: Dict[str, Any]) 
         for s in games
         if s.get("summary") and s["summary"][s["color"]]["accuracy"] is not None
     ][:10]
-    results = [r for s in sessions if s["kind"] == "puzzles" for r in s["results"]]
+    results = [r for s in sessions if s["kind"] == "puzzles" and not s.get("rush") for r in s["results"]]
     due = [p for p in training["mine"] if is_due(training, p["id"])]
     return {
         "streak": streak,
@@ -412,6 +513,7 @@ def progress_overview(sessions: List[Dict[str, Any]], training: Dict[str, Any]) 
         "draws": draws,
         "losses": len(games) - wins - draws,
         "accuracy": round(sum(acc) / len(acc), 1) if acc else None,
+        "rush": {str(limit): rush_best(sessions, limit) for limit in RUSH_LIMITS},
         "puzzles_solved": sum(r["ok"] for r in results),
         "puzzles_tried": len(results),
         "mistakes_due": len(due),
@@ -436,10 +538,11 @@ def suggested_bot(sessions: List[Dict[str, Any]], profile: Dict[str, Any]) -> in
             break
         streak.append(s["outcome"]["winner"])
     colors = [s["color"] for s in games]
+    order = [b["id"] for b in BOTS]
     if len(streak) >= 2 and all(w == c for w, c in zip(streak[:2], colors)):
-        return min(8, bot + 1)
+        return order[min(len(order) - 1, order.index(bot) + 1)]
     if len(streak) >= 3 and all(w and w != c for w, c in zip(streak[:3], colors)):
-        return max(1, bot - 1)
+        return order[max(0, order.index(bot) - 1)]
     return bot
 
 
@@ -464,10 +567,12 @@ def api_home() -> Dict[str, Any]:
         "stats": progress_overview(sessions, training),
         "recent": [brief(s) for s in sessions[:6]],
         "resume": next(
-            (brief(s) for s in sessions if s["status"] == "active" and s["kind"] != "analysis"), None
+            (brief(s) for s in sessions if s["status"] == "active" and s["kind"] != "analysis" and not s.get("rush")), None
         ),
         "suggest": {"bot": suggested_bot(sessions, profile), "opening": next_opening["id"], "puzzle_level": level},
         "bots": BOTS,
+        "times": TIMES,
+        "ratings": rating.table(training["ratings"]),
         "openings": [
             {**o, "drills": drilled.get(o["id"], 0), "mastered": o["id"] in mastered} for o in OPENINGS
         ],
@@ -527,12 +632,18 @@ def api_sessions() -> List[Dict[str, Any]]:
 
 @app.get("/api/sessions/{sid}")
 def api_session(sid: str) -> Dict[str, Any]:
-    return view(store.load_session(sid))
+    with store.LOCK:
+        s = store.load_session(sid)
+        flag_fell(s)
+        rush_over(s)
+        return view(s)
 
 
 @app.delete("/api/sessions/{sid}")
 def api_delete(sid: str) -> Dict[str, Any]:
-    store.load_session(sid)
+    s = store.load_session(sid)
+    if s.get("versus") and s["status"] == "active" and len(s["moves"]) >= 2:
+        give_up(sid)  # apagar não livra da derrota
     if ROOM and ROOM.session == sid:
         close_room()
     store.delete_session(sid)
@@ -568,7 +679,9 @@ def api_create(req: CreateRequest) -> Dict[str, Any]:
         bot = BOT_BY_ID.get(req.bot)
         if not bot:
             raise bad("Adversário desconhecido.")
-        s.update(title=f"Partida contra {bot['name']}", bot=req.bot)
+        s.update(title=f"Partida contra {bot['name']}", bot=req.bot, versus=req.versus)
+        s["coach"] = req.coach and not req.versus
+        setup_game(s, req.time, req.chess960)
         replay(s, req.moves)
     elif req.kind == "endgame":
         e = ENDGAME_BY_ID[req.ref or ""]
@@ -588,7 +701,7 @@ def api_create(req: CreateRequest) -> Dict[str, Any]:
                 s["initial_fen"] = parse_fen(req.fen).fen()
             replay(s, req.moves)
     elif req.kind == "puzzles":
-        build_queue(s, req)
+        build_rush(s, req.rush) if req.rush else build_queue(s, req)
     else:
         raise bad("Tipo de sessão desconhecido.")
     store.save_session(s)
@@ -596,7 +709,7 @@ def api_create(req: CreateRequest) -> Dict[str, Any]:
 
 
 def replay(s: Dict[str, Any], moves: List[str], board: Optional[chess.Board] = None) -> None:
-    board = board or chess.Board(s["initial_fen"])
+    board = board or board_at(s, 0)
     for uci in moves:
         try:
             move = chess.Move.from_uci(uci)
@@ -612,7 +725,7 @@ def import_pgn(s: Dict[str, Any], text: str) -> None:
     if game is None or game.errors or (not game.variations and "[" not in text):
         raise bad("Não consegui ler esse PGN. Confira se ele está completo.")
     board = game.board()
-    s["initial_fen"] = board.fen()
+    s["initial_fen"], s["chess960"] = board.fen(), board.chess960
     for move in game.mainline_moves():
         add_move(s, board, move)
     white, black = game.headers.get("White", "?"), game.headers.get("Black", "?")
@@ -642,8 +755,11 @@ def make_move(sid: str, req: MoveRequest, guest: bool = False) -> Dict[str, Any]
             ROOM.draw = None  # jogar recusa ou retira a proposta de empate
         if s["kind"] == "puzzles":
             raise bad("Use a rota de problemas.")
+        if flag_fell(s):
+            return view(s)
         if req.ply != len(s["moves"]):
             raise bad("A posição mudou. Recarregue a sessão.", 409)
+        before = clock_view(s)
         board = board_at(s)
         try:
             move = chess.Move.from_uci(req.uci)
@@ -671,6 +787,7 @@ def make_move(sid: str, req: MoveRequest, guest: bool = False) -> Dict[str, Any]
             close_opening(s)
         else:
             add_move(s, board, move)
+            press_clock(s, before)
             finish_if_over(s, board)
         store.save_session(s)
         return view(s)
@@ -694,14 +811,18 @@ def api_reply(sid: str) -> Dict[str, Any]:
     else:
         bot = BOT_BY_ID[s["bot"]]
         book_until = 0 if s["kind"] == "endgame" else (2 if bot["id"] <= 2 else 4 if bot["id"] <= 4 else 8)
-        uci = polyglot_mgr.pick(board) if board.fullmove_number <= book_until else None
+        uci = polyglot_mgr.pick(board) if board.fullmove_number <= book_until and not board.chess960 else None
         uci = uci or engine_mgr.bot_move(board, bot)
     with store.LOCK:
         fresh = store.load_session(sid)
         # O usuário pode ter desfeito ou desistido enquanto o motor pensava.
         if fresh["status"] != "active" or [m["uci"] for m in fresh["moves"]] != [m["uci"] for m in s["moves"]]:
             return view(fresh)
+        if flag_fell(fresh):
+            return view(fresh)
+        before = clock_view(fresh)
         add_move(fresh, board, chess.Move.from_uci(uci))
+        press_clock(fresh, before)
         if fresh["kind"] == "opening":
             close_opening(fresh)
         finish_if_over(fresh, board)
@@ -744,6 +865,8 @@ def api_coach(sid: str, req: PlyRequest) -> Dict[str, Any]:
 def api_hint(sid: str, req: HintRequest) -> Dict[str, Any]:
     s = editable(sid)
     fair_play(s)
+    if s.get("rush"):
+        raise bad("Contra o relógio não há dicas.", 403)
     if s["kind"] == "puzzles":
         item = s["queue"][s["index"]]
         board = chess.Board(item["fen"])
@@ -773,6 +896,8 @@ def api_undo(sid: str) -> Dict[str, Any]:
     """Volta ao último momento em que era a vez do usuário."""
     with store.LOCK:
         s = store.load_session(sid)
+        if s.get("versus"):
+            raise bad("No modo versus não dá para voltar lances.", 403)
         if s["kind"] not in ("play", "endgame", "analysis") or not s["moves"]:
             raise bad("Não há lance para desfazer.")
         if s["kind"] == "analysis":
@@ -786,6 +911,10 @@ def api_undo(sid: str) -> Dict[str, Any]:
             s["status"] = "active"
             for key in ("outcome", "success", "finished_at", "summary"):
                 s.pop(key, None)
+            if s.get("clock"):
+                full = s["clock"]["initial"]
+                last = s["moves"][-1].get("clock") if s["moves"] else None
+                s["clock"].update(last or {"white": full, "black": full}, since=time.time())
         s["checkpoints"] = [c for c in s.get("checkpoints", []) if c["ply"] <= len(s["moves"])]
         store.save_session(s)
         return view(s)
@@ -801,6 +930,8 @@ def give_up(sid: str, guest: bool = False) -> Dict[str, Any]:
         s = editable(sid)
         if s["kind"] not in ("play", "endgame", "friend"):
             raise bad("Esta sessão não permite desistir.")
+        if flag_fell(s):
+            return view(s)
         winner = s["color"] if guest else other_side(s["color"])
         finish(s, {"result": "1-0" if winner == "white" else "0-1", "winner": winner, "reason": "desistência"})
         store.save_session(s)
@@ -873,7 +1004,8 @@ def api_branch(sid: str, req: BranchRequest) -> Dict[str, Any]:
         "initial_fen": src["initial_fen"],
         "moves": src["moves"][: req.ply],
         "color": color if req.kind == "play" else None,
-        "coach": src.get("coach", True),
+        "coach": src.get("coach", True) or bool(src.get("versus")),
+        "chess960": src.get("chess960", False),
         "title": f"Variante de {(src.get('parent') or {}).get('title') or src['title']}",
         "parent": {"id": sid, "ply": req.ply, "title": (src.get("parent") or {}).get("title") or src["title"]},
     }
@@ -894,7 +1026,7 @@ def api_eval(sid: str, ply: int) -> Dict[str, Any]:
     s = store.load_session(sid)
     if s["kind"] == "puzzles" or not 0 <= ply <= len(s["moves"]):
         raise bad("Lance inexistente.", 409)
-    if s["kind"] == "friend" and s["status"] == "active" and not s["eval_bar"]:
+    if s["status"] == "active" and (s.get("versus") or (s["kind"] == "friend" and not s["eval_bar"])):
         raise bad("Esta partida é sem barra de avaliação.", 403)
     if ply and s["moves"][ply - 1].get("eval"):
         return s["moves"][ply - 1]["eval"]
@@ -908,14 +1040,14 @@ def api_eval(sid: str, ply: int) -> Dict[str, Any]:
 @app.post("/api/explain")
 def api_explain(req: ExplainRequest) -> Dict[str, Any]:
     """Vantagens, problemas, ameaça e plano na posição, do ponto de vista de `color`."""
-    board = parse_fen(req.fen)
+    board = parse_fen(req.fen, req.chess960)
     color = req.color != "black"
     threat = None
     if board.turn == color and not board.is_check() and not board.is_game_over():
         passed = board.copy(stack=False)
         passed.push(chess.Move.null())
         if passed.is_valid():
-            threat = engine_mgr.analyze(chess.Board(passed.fen()), time_limit=0.2, multipv=1)
+            threat = engine_mgr.analyze(chess.Board(passed.fen(), chess960=req.chess960), time_limit=0.2, multipv=1)
     return coach.explain_position(board, engine_mgr.analyze(board), threat, color, req.you)
 
 
@@ -930,7 +1062,9 @@ def collect_mistakes(s: Dict[str, Any]) -> int:
     added = 0
     for i, m in enumerate(s["moves"]):
         fb = m["feedback"]
-        if m["color"] == s["color"] and fb["code"] in ("mistake", "blunder") and fen not in known:
+        if m["color"] == s["color"] and fb["code"] in ("mistake", "blunder") and fen not in known and (
+            not s.get("chess960") or fen.split()[2] == "-"  # problemas usam o roque clássico
+        ):
             training["mine"].append(
                 {
                     "id": f"m-{s['id']}-{i + 1}",
@@ -962,7 +1096,13 @@ def build_queue(s: Dict[str, Any], req: CreateRequest) -> None:
     mine = [p for p in training["mine"] if not req.game or p["game"] == req.game]
     if req.game is None:
         mine = [p for p in mine if is_due(training, p["id"])]
-    if req.source == "mine":
+    if req.source == "missed":
+        source = store.load_session(req.game or "")
+        queue = [PACK[r["id"]] for r in source.get("results", []) if not r["ok"] and r["id"] in PACK]
+        if not queue:
+            raise bad("Não há problemas perdidos nesta sessão.", 404)
+        title = "Problemas perdidos"
+    elif req.source == "mine":
         queue = mine[:count]
         if not queue:
             raise bad("Nenhum erro seu para rever agora.", 404)
@@ -997,6 +1137,97 @@ def build_queue(s: Dict[str, Any], req: CreateRequest) -> None:
     )
 
 
+# --- Problemas contra o relógio -------------------------------------------------
+
+RUSH_LIMITS = (180, 300)
+RUSH_LIVES = 3
+RUSH_STEPS = {1: 8, 2: 10, 3: 12}  # quantos de cada nível antes de subir
+
+
+def build_rush(s: Dict[str, Any], limit: int) -> None:
+    if limit not in RUSH_LIMITS:
+        raise bad("Tempo inválido.")
+    levels = {n: [p for p in PACK.values() if p["level"] == n] for n in (1, 2, 3, 4)}
+    for group in levels.values():
+        random.shuffle(group)
+    queue = [p for n, k in RUSH_STEPS.items() for p in levels[n][:k]] + levels[4]
+    queue += [p for n, k in reversed(list(RUSH_STEPS.items())) for p in levels[n][k:]]
+    s.update(
+        title=f"Contra o relógio, {limit // 60} min",
+        color=None,
+        queue=[dict(p) for p in queue],
+        index=0,
+        step=0,
+        failed=False,
+        solved_current=False,
+        results=[],
+        initial_fen=queue[0]["fen"],
+        rush={"limit": limit, "started": time.time()},
+    )
+
+
+def rush_left(s: Dict[str, Any]) -> float:
+    if "left" in s["rush"]:  # já terminou
+        return s["rush"]["left"]
+    return max(0.0, s["rush"]["limit"] - (time.time() - s["rush"]["started"]))
+
+
+def rush_over(s: Dict[str, Any]) -> bool:
+    """Encerra e grava a sessão contra o relógio quando o tempo acaba."""
+    if not s.get("rush") or s["status"] != "active" or rush_left(s) > 0:
+        return False
+    s.update(status="finished", finished_at=store.now())
+    store.save_session(s)
+    return True
+
+
+def rush_best(sessions: List[Dict[str, Any]], limit: int, skip: str = "") -> int:
+    return max(
+        (sum(r["ok"] for r in s["results"]) for s in sessions
+         if (s.get("rush") or {}).get("limit") == limit and s["id"] != skip),
+        default=0,
+    )
+
+
+def rush_solve(sid: str, req: MoveRequest) -> Dict[str, Any]:
+    """Confere sem analisar: aqui cada segundo conta. Um erro passa ao próximo problema."""
+    with store.LOCK:
+        s = store.load_session(sid)
+        if rush_over(s) or s["status"] != "active":
+            return view(s, frames=[], correct=False)
+        if req.ply != s["step"]:
+            raise bad("A posição mudou. Recarregue a sessão.", 409)
+        item, board = s["queue"][s["index"]], puzzle_board(s)
+        try:
+            move = chess.Move.from_uci(req.uci)
+        except ValueError:
+            raise bad("Lance inválido.")
+        if move not in board.legal_moves:
+            raise bad("Lance ilegal nesta posição.")
+        expected = move.uci() == item["solution"][s["step"]]
+        board.push(move)
+        frames = [{"uci": move.uci(), "fen": board.fen()}]
+        correct = expected or board.is_checkmate()
+        s["step"] += 1
+        if expected and s["step"] < len(item["solution"]):
+            reply = item["solution"][s["step"]]
+            board.push_uci(reply)
+            frames.append({"uci": reply, "fen": board.fen()})
+            s["step"] += 1
+        else:
+            s["results"].append(
+                {"id": item["id"], "ok": correct, "how": "first" if correct else "missed", "at": store.now()}
+            )
+            lives = RUSH_LIVES - sum(not r["ok"] for r in s["results"])
+            if lives <= 0 or s["index"] + 1 >= len(s["queue"]):
+                s["rush"]["left"] = rush_left(s)
+                s.update(status="finished", finished_at=store.now(), step=0)
+            else:
+                s.update(index=s["index"] + 1, step=0)
+        store.save_session(s)
+        return view(s, correct=correct, frames=frames)
+
+
 THEMES = {
     "mate1": "Xeque-mate em 1",
     "mate2": "Xeque-mate em 2",
@@ -1029,13 +1260,19 @@ def puzzle_view(s: Dict[str, Any]) -> Dict[str, Any]:
             "last": last,
         },
         "position": position(board),
+        **({"clock_now": {"white": rush_left(s), "black": 0,
+                          "running": "white" if s["status"] == "active" else None},
+            "best": rush_best(store.all_sessions(), s["rush"]["limit"], s["id"])} if s.get("rush") else {}),
     }
 
 
 def record_result(s: Dict[str, Any], how: str) -> None:
     """how: "first" (de primeira), "helped" (após erro ou dica) ou "shown" (viu a solução)."""
     ok = how == "first"
-    pid = s["queue"][s["index"]]["id"]
+    item = s["queue"][s["index"]]
+    pid = item["id"]
+    if item["level"] and pid not in store.load_training()["progress"]:  # revisões não valem rating
+        s["rating"] = rate("puzzles", rating.PUZZLE_LEVELS[item["level"]], 150, float(ok), s["id"])
     s["results"].append({"id": pid, "ok": ok, "how": how, "at": store.now()})
     training = store.load_training()
     p = training["progress"].get(pid, {"streak": 0, "tries": 0})
@@ -1049,6 +1286,8 @@ def record_result(s: Dict[str, Any], how: str) -> None:
 
 @app.post("/api/sessions/{sid}/solve")
 def api_solve(sid: str, req: MoveRequest) -> Dict[str, Any]:
+    if store.load_session(sid).get("rush"):
+        return rush_solve(sid, req)
     s = editable(sid)
     if s["kind"] != "puzzles" or s["solved_current"] or req.ply != s["step"]:
         raise bad("A posição mudou. Recarregue a sessão.", 409)
@@ -1110,7 +1349,7 @@ def api_reveal(sid: str) -> Dict[str, Any]:
     """Mostra a solução; conta como não resolvido."""
     with store.LOCK:
         s = editable(sid)
-        if s["kind"] != "puzzles" or s["solved_current"]:
+        if s["kind"] != "puzzles" or s["solved_current"] or s.get("rush"):
             raise bad("Não há solução para mostrar.", 409)
         item = s["queue"][s["index"]]
         board = puzzle_board(s)
@@ -1148,7 +1387,7 @@ def api_next(sid: str) -> Dict[str, Any]:
 
 @app.post("/api/analyze")
 def api_analyze(req: AnalyzeRequest) -> Dict[str, Any]:
-    board = parse_fen(req.fen)
+    board = parse_fen(req.fen, req.chess960)
     analysis = engine_mgr.analyze(board, depth=22, time_limit=max(0.1, min(5.0, req.time_limit)))
     return {
         "analysis": analysis,
@@ -1200,13 +1439,15 @@ def close_room() -> None:
 
 
 def fair_play(s: Dict[str, Any]) -> None:
-    """Contra um amigo, o motor só ajuda depois que a partida acaba."""
-    if s["kind"] == "friend" and s["status"] == "active":
-        raise bad("Contra um amigo, o treinador só ajuda depois da partida.", 403)
+    """Contra um amigo ou no modo versus, o motor só ajuda depois que a partida acaba."""
+    if (s["kind"] == "friend" or s.get("versus")) and s["status"] == "active":
+        raise bad("Nesta partida, o treinador só ajuda depois do fim.", 403)
 
 
-def friend_session(color: str, eval_bar: bool, host: str, guest: Optional[str] = None) -> Dict[str, Any]:
-    return {
+def friend_session(
+    color: str, eval_bar: bool, time_id: str, chess960: bool, host: str, guest: Optional[str] = None
+) -> Dict[str, Any]:
+    s = {
         "id": store.new_id(),
         "kind": "friend",
         "title": f"Partida com {guest or 'um amigo'}",
@@ -1219,6 +1460,8 @@ def friend_session(color: str, eval_bar: bool, host: str, guest: Optional[str] =
         "eval_bar": eval_bar,
         "names": {"host": host, "guest": guest or "Convidado"},
     }
+    setup_game(s, time_id, chess960)
+    return s
 
 
 def room_of(sid: str) -> lan.Room:
@@ -1231,6 +1474,8 @@ def draw(sid: str, color: str) -> None:
     """Propõe empate ou aceita a proposta do outro jogador."""
     with store.LOCK:
         s, room = editable(sid), room_of(sid)
+        if flag_fell(s):
+            return
         if not room.guest:
             raise bad("Espere seu amigo entrar na partida.", 409)
         if room.draw == other_side(color):
@@ -1262,7 +1507,7 @@ def api_friend(req: FriendRequest) -> Dict[str, Any]:
             raise bad("Esta sessão não é uma partida com amigo.")
     else:
         color = random.choice(["white", "black"]) if req.color == "random" else req.color
-        s = friend_session(color, req.eval_bar, lan.clean_name(req.name, "Anfitrião"))
+        s = friend_session(color, req.eval_bar, req.time, req.chess960, lan.clean_name(req.name, "Anfitrião"))
     try:
         url = LISTENER.start(guest_app, address)
     except OSError as exc:
@@ -1283,7 +1528,9 @@ def api_friend_close() -> Dict[str, Any]:
 
 @app.get("/api/friend/{sid}")
 def api_friend_status(sid: str) -> Dict[str, Any]:
-    s = store.load_session(sid)
+    with store.LOCK:
+        s = store.load_session(sid)
+        flag_fell(s)
     room = ROOM if ROOM and ROOM.session == sid else None
     return {
         "open": room is not None,
@@ -1308,7 +1555,10 @@ def api_friend_rematch(sid: str) -> Dict[str, Any]:
         old, room = store.load_session(sid), room_of(sid)
         if old["status"] == "active" or not room.guest:
             raise bad("A revanche começa depois que a partida termina.", 409)
-        s = friend_session(other_side(old["color"]), old["eval_bar"], old["names"]["host"], room.guest)
+        s = friend_session(
+            other_side(old["color"]), old["eval_bar"], old.get("time", "none"), old.get("chess960", False),
+            old["names"]["host"], room.guest,
+        )
         store.save_session(s)
         room.session, room.draw = s["id"], None
         return view(s)
@@ -1352,6 +1602,8 @@ def guest_join(req: JoinRequest) -> Dict[str, Any]:
         room.token = secrets.token_urlsafe(24)
         room.seen = time.monotonic()
         s["names"]["guest"] = room.guest
+        if s.get("clock"):
+            s["clock"]["since"] = time.time()  # o tempo ficou parado enquanto não havia convidado
         s["title"] = f"Partida com {room.guest}"
         store.save_session(s)
         return {"token": room.token}
@@ -1359,7 +1611,9 @@ def guest_join(req: JoinRequest) -> Dict[str, Any]:
 
 @guest_app.get("/api/state")
 def guest_state(room: lan.Room = Depends(seated)) -> Dict[str, Any]:
-    s = store.load_session(room.session)
+    with store.LOCK:
+        s = store.load_session(room.session)
+        flag_fell(s)
     board, color = board_at(s), other_side(s["color"])
     pos = position(board)
     if s["status"] != "active" or side(board.turn) != color:
@@ -1372,6 +1626,9 @@ def guest_state(room: lan.Room = Depends(seated)) -> Dict[str, Any]:
         "outcome": s.get("outcome"),
         "opening": opening_of(s),
         "eval_bar": s["eval_bar"],
+        "label": s.get("label"),
+        "initial_fen": s["initial_fen"],
+        "clock_now": clock_view(s),
         "draw": room.draw,
         "position": pos,
         "moves": [{k: m[k] for k in ("uci", "san", "color", "fen")} for m in s["moves"]],

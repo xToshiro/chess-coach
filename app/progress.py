@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any, Dict, List, Optional
 
-from app import coach
+from app import coach, rating
 from app.content import BOTS
 
 THEME_NAMES = {
@@ -80,6 +80,8 @@ def build(
 
     themes = defaultdict(lambda: [0, 0])
     for s in sessions:
+        if s.get("rush"):
+            continue  # com pressa o acerto mede outra coisa
         for r in s.get("results", []):
             theme = pack[r["id"]]["theme"] if r["id"] in pack else "mine"
             themes[theme][0] += r["ok"]
@@ -108,6 +110,7 @@ def build(
     ]
     strong, weak = _assess(phase_rows, theme_rows, motif_rows, trend)
     return {
+        "ratings": rating.table(training["ratings"]),
         "games": len(games),
         "trend": trend[-30:],
         "phases": phase_rows,

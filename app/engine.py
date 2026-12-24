@@ -107,7 +107,7 @@ class EngineManager:
                 "game_over": True,
             }
 
-        key = (board.fen(), depth, time_limit, multipv)
+        key = (board.fen(), board.chess960, depth, time_limit, multipv)
         hit = self.cache.get(key)
         if hit:
             return hit

@@ -83,7 +83,7 @@ def load_training() -> Dict[str, Any]:
     data: Optional[Dict[str, Any]] = None
     if TRAINING_PATH.exists():
         data = json.loads(TRAINING_PATH.read_text(encoding="utf-8"))
-    return {"profile": None, "mine": [], "progress": {}, "notes": {}, **(data or {})}
+    return {"profile": None, "mine": [], "progress": {}, "notes": {}, "ratings": {}, **(data or {})}
 
 
 def save_training(data: Dict[str, Any]) -> None:

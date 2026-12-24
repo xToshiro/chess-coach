@@ -2,15 +2,30 @@
 from __future__ import annotations
 
 # O Elo dos dois limitados pelo Stockfish é a escala do motor, não a de um site.
+# "rating" dos quatro primeiros foi estimado com scripts/measure_bots.py; o do último é simbólico.
+# Em ordem de força. O id fica gravado nas partidas, então não muda.
 BOTS = [
-    {"id": 1, "name": "Pepe", "tag": "Primeiros passos", "about": "Deixa muitas peças penduradas.", "depth": 1, "temperature": 260},
-    {"id": 2, "name": "Lia", "tag": "Iniciante", "about": "Conhece as regras, mas erra bastante.", "depth": 2, "temperature": 130},
-    {"id": 3, "name": "Téo", "tag": "Casual", "about": "Aproveita peças soltas e ainda se distrai.", "depth": 4, "temperature": 65},
-    {"id": 4, "name": "Nina", "tag": "Intermediário", "about": "Joga com plano e erra em posições difíceis.", "depth": 6, "temperature": 32},
-    {"id": 5, "name": "Raul", "tag": "Jogador de clube", "about": "Stockfish limitado a 1500.", "elo": 1500},
-    {"id": 6, "name": "Iara", "tag": "Avançado", "about": "Stockfish limitado a 1900.", "elo": 1900},
-    {"id": 7, "name": "Otto", "tag": "Especialista", "about": "Stockfish limitado a 2300.", "elo": 2300},
-    {"id": 8, "name": "Stockfish", "tag": "Força máxima", "about": "Sem limite. Bom para testar finais e defesas.", "time": 0.4},
+    {"id": 1, "group": "Iniciantes", "name": "Pepe", "tag": "Primeiros passos", "about": "Deixa muitas peças penduradas.", "depth": 1, "temperature": 260, "rating": 400},
+    {"id": 2, "group": "Iniciantes", "name": "Lia", "tag": "Iniciante", "about": "Conhece as regras, mas erra bastante.", "depth": 2, "temperature": 150, "rating": 800},
+    {"id": 3, "group": "Intermediários", "name": "Téo", "tag": "Casual", "about": "Aproveita peças soltas e ainda se distrai.", "depth": 3, "temperature": 120, "rating": 1050},
+    {"id": 4, "group": "Intermediários", "name": "Nina", "tag": "Intermediário", "about": "Joga com plano e erra em posições difíceis.", "depth": 4, "temperature": 80, "rating": 1300},
+    {"id": 5, "group": "Intermediários", "name": "Raul", "tag": "Jogador de clube", "about": "Stockfish limitado a 1500.", "elo": 1500, "rating": 1500},
+    {"id": 6, "group": "Fortes", "name": "Iara", "tag": "Avançado", "about": "Stockfish limitado a 1900.", "elo": 1900, "rating": 1900},
+    {"id": 7, "group": "Fortes", "name": "Otto", "tag": "Especialista", "about": "Stockfish limitado a 2300.", "elo": 2300, "rating": 2300},
+    {"id": 9, "group": "Elite", "name": "Helga", "tag": "Grande mestre", "about": "Stockfish limitado a 2600.", "elo": 2600, "time": 1.0, "rating": 2600},
+    {"id": 10, "group": "Elite", "name": "Magno", "tag": "Campeão mundial", "about": "Stockfish limitado a 2850, a faixa dos campeões mundiais.", "elo": 2850, "time": 1.0, "rating": 2850},
+    {"id": 8, "group": "Elite", "name": "Stockfish", "tag": "Força máxima", "about": "Sem limite. Bom para testar finais e defesas.", "time": 0.4, "rating": 3200},
+]
+
+# Ritmos de jogo: minutos por jogador e segundos ganhos a cada lance.
+TIMES = [
+    {"id": "none", "name": "Sem relógio", "about": "Pense à vontade"},
+    {"id": "3+2", "name": "Blitz 3+2", "about": "3 min, mais 2 s por lance", "initial": 180, "inc": 2},
+    {"id": "5+0", "name": "Blitz 5+0", "about": "5 min", "initial": 300, "inc": 0},
+    {"id": "10+0", "name": "Rápida 10+0", "about": "10 min", "initial": 600, "inc": 0},
+    {"id": "15+10", "name": "Rápida 15+10", "about": "15 min, mais 10 s por lance", "initial": 900, "inc": 10},
+    {"id": "30+20", "name": "Longa 30+20", "about": "30 min, mais 20 s por lance", "initial": 1800, "inc": 20},
+    {"id": "90+30", "name": "Longa 90+30", "about": "90 min, mais 30 s por lance", "initial": 5400, "inc": 30},
 ]
 
 # rec: adversário sugerido e nível de problemas para cada perfil.

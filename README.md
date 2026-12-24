@@ -15,18 +15,21 @@ Na primeira vez ele baixa as dependências e o [Stockfish 19](https://stockfishc
 ## O que dá para fazer
 
 - **Treino de hoje:** problemas, uma abertura e uma partida, ajustados ao seu nível.
-- **Jogar:** oito adversários, de quem está começando ao Stockfish em força máxima. O treinador comenta cada lance, dá dicas em dois passos e deixa voltar jogadas.
+- **Jogar:** dez adversários, de iniciantes à elite. No modo **Treinador** há comentários, dicas em dois passos e voltar jogadas. No modo **Versus** não há ajuda e a partida vale rating.
+- **Ritmos e Chess960:** blitz, rápida, longa ou sem relógio, com a posição clássica ou sorteada.
+- **Rating:** um por modalidade, incluindo problemas, com o sistema Glicko.
 - **Com um amigo:** partidas na mesma rede Wi-Fi. Seu amigo entra pelo navegador, sem instalar nada.
 - **Barra de avaliação:** mostra em tempo real quem está melhor. Dá para ligar e desligar durante a partida.
 - **Explicar:** vantagens, problemas, ameaças e plano da posição.
 - **Checkpoints e variantes:** marque um momento da partida e jogue outras continuações a partir dele. A original não muda.
 - **Revisão:** precisão, gráfico da partida e os momentos decisivos. Seus erros viram problemas.
 - **Problemas:** táticas conferidas pelo Stockfish, com revisão espaçada. Se você erra, o tabuleiro mostra a resposta do adversário e volta para nova tentativa.
+- **Contra o relógio:** treino para blitz, com 3 ou 5 minutos de problemas cada vez mais difíceis. Três erros encerram.
 - **Aberturas e finais:** doze linhas para aprender e memorizar, e oito finais essenciais.
 - **Progresso:** evolução da precisão, desempenho por fase, tipos de erro mais comuns, pontos fortes, pontos a melhorar e um diário de treino.
 - **Análise:** tabuleiro livre com o motor, importação de PGN e FEN.
 
-A precisão e a classificação dos lances são estimativas próprias, baseadas na avaliação do Stockfish. Elas não equivalem às notas de outros sites. O Elo dos adversários segue a escala do motor.
+A precisão e a classificação dos lances são estimativas próprias, baseadas na avaliação do Stockfish. Elas não equivalem às notas de outros sites. O rating é uma estimativa deste programa e não equivale ao de sites ou da FIDE. Os adversários de 1500 em diante usam o Elo limitado do Stockfish; os mais fracos foram medidos em partidas curtas contra ele, com margem de cerca de 100 a 200 pontos (`scripts/measure_bots.py`).
 
 ## Jogar com um amigo
 
@@ -67,6 +70,7 @@ python app/coach_cli.py fen "<FEN>"     # analisa uma posição
 | `app/coach.py` | classificação e explicação dos lances |
 | `app/progress.py` | estatísticas e diário |
 | `app/lan.py` | partidas na rede local |
+| `app/rating.py` | rating por modalidade |
 | `app/engine.py` | Stockfish e adversários |
 | `app/content.py` | adversários, aberturas e finais |
 | `app/static/` | interface, sem etapa de build |

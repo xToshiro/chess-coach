@@ -1,8 +1,7 @@
 // Tela de quem foi convidado para uma partida na rede local.
 import { Board, parseFen, pieceUrl } from "./board.js";
-import { $, COLOR, evalBar, fig, h, main, material, moveSound, other, prefs, put, sound, toast, wait } from "./ui.js";
+import { $, clockTag, COLOR, evalBar, fig, h, main, material, moveSound, other, prefs, put, sound, tickClocks, toast, wait } from "./ui.js";
 
-const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 const dialog = document.getElementById("dialog");
 let token = prefs.get("guest", ""), game = null;
 
@@ -46,7 +45,9 @@ function open(s) {
 function update(s) {
   if (s.id !== game.s.id) { toast("Revanche! As cores foram trocadas."); sound("good"); return open(s); }
   // Uma consulta feita antes do lance pode chegar depois dele.
-  if (s.moves.length < game.s.moves.length || JSON.stringify(s) === JSON.stringify(game.s)) return;
+  if (s.moves.length < game.s.moves.length) return;
+  const plain = v => JSON.stringify({ ...v, clock_now: null });
+  if (plain(s) === plain(game.s)) { game.s.clock_now = s.clock_now; return; }
   const n = game.s.moves.length, follow = game.ply === n, moved = s.moves.length !== n || s.status !== game.s.status;
   game.s = s;
   if (follow) game.ply = s.moves.length;
@@ -61,7 +62,7 @@ async function send(path, body = {}) {
   game.busy = false;
 }
 
-const fenNow = () => (game.ply ? game.s.moves[game.ply - 1].fen : START);
+const fenNow = () => (game.ply ? game.s.moves[game.ply - 1].fen : game.s.initial_fen);
 
 function draw() {
   const { s, ply } = game, m = ply ? s.moves[ply - 1] : null, fen = fenNow(), end = ply === s.moves.length;
@@ -71,10 +72,11 @@ function draw() {
   const strip = color => {
     const { taken, diff } = material(fen, color), mine = color === s.color, active = s.status === "active" && end && turn === color;
     return h`<img class="avatar" src="${pieceUrl(color[0] + "K")}" alt=""><strong>${mine ? "Você" : s.names.host}</strong><span class="muted small">${COLOR[color]}</span><span class="captured">${taken}</span>${diff > 0 ? h`<span class="muted small">+${diff}</span>` : ""}
-      ${!active ? "" : mine ? h`<span class="your-turn">Sua vez</span>` : h`<span class="thinking">jogando...</span>`}`;
+      ${!active ? "" : mine ? h`<span class="your-turn">Sua vez</span>` : h`<span class="thinking">jogando...</span>`}${clockTag(s.clock_now, color)}`;
   };
   put($("#top"), strip(other(game.side)));
   put($("#bottom"), strip(game.side));
+  tickClocks(s.clock_now);
   drawBar(fen);
   drawSide();
 }
@@ -98,7 +100,7 @@ function drawSide() {
     if (i % 2 === 0) cells.push(h`<span>${i / 2 + 1}.</span>`);
     cells.push(h`<button data-ply="${i + 1}" ${i + 1 === ply ? h`aria-current="true"` : ""}>${fig(m.san, m.color)}</button>`);
   });
-  put(side, h`<header><h2>${result || `Partida com ${foe}`}</h2>${s.opening ? h`<p class="muted small">${s.opening.eco} ${s.opening.name}</p>` : ""}</header>
+  put(side, h`<header><h2>${result || `Partida com ${foe}`}</h2>${s.label || s.opening ? h`<p class="muted small">${[s.label, s.opening && `${s.opening.eco} ${s.opening.name}`].filter(Boolean).join(". ")}</p>` : ""}</header>
     <div class="scroll">
       ${active && s.draw === other(s.color) ? h`<div class="block"><p><strong>${foe} propõe empate.</strong> Se não quiser, continue jogando.</p><div class="row"><button class="primary" data-a="draw">Aceitar empate</button></div></div>` : ""}
       ${active && s.draw === s.color ? h`<div class="block"><p>Você propôs empate. Esperando ${foe} responder.</p></div>` : ""}
@@ -141,4 +143,5 @@ async function follow() {
 
 addEventListener("hashchange", () => location.reload()); // outro convite aberto na mesma aba
 if (!token) joinPage();
+setInterval(() => game && tickClocks(game.s.clock_now), 100);
 follow();

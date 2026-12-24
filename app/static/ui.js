@@ -62,6 +62,21 @@ export function material(fen, color) {
   for (const p of "PNBRQ") for (let i = count[them][p] || 0; i < full[p]; i++) taken.push(h`<img src="${pieceUrl(them + p)}" alt="">`);
   return { taken, diff: sum(me) - sum(them) };
 }
+// Relógio: o servidor manda o tempo restante e a tela só conta a diferença.
+export const clockTag = (clock, color) => (clock ? h`<span class="clock" data-clock="${color}" role="timer"></span>` : "");
+export function tickClocks(clock) {
+  if (!clock) return false;
+  clock.got ??= performance.now();
+  for (const el of main.querySelectorAll("[data-clock]")) {
+    const color = el.dataset.clock, on = clock.running === color;
+    const s = Math.max(0, clock[color] - (on ? (performance.now() - clock.got) / 1000 : 0));
+    const m = Math.floor(s / 60), hour = Math.floor(m / 60), pad = v => String(v).padStart(2, "0");
+    el.textContent = hour ? `${hour}:${pad(m % 60)}:${pad(Math.floor(s % 60))}` : s < 20 ? `0:${s < 10 ? "0" : ""}${(Math.floor(s * 10) / 10).toFixed(1).replace(".", ",")}` : `${m}:${pad(Math.floor(s % 60))}`;
+    el.classList.toggle("on", on); el.classList.toggle("low", s < 20);
+    if (on && s <= 0) return true;
+  }
+  return false;
+}
 export function evalBar(el, score, orientation) {
   const cp = score?.cp_equiv ?? 20, pct = 100 / (1 + Math.exp(-.00368208 * cp));
   el.classList.toggle("flip", orientation === "black");

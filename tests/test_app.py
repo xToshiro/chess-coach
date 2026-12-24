@@ -12,7 +12,7 @@ os.environ["CHESS_COACH_DATA"] = tempfile.mkdtemp()
 import chess  # noqa: E402
 from fastapi import HTTPException  # noqa: E402
 
-from app import coach, content, lan, server as srv, store  # noqa: E402
+from app import coach, content, lan, rating, server as srv, store  # noqa: E402
 
 
 def tearDownModule():
@@ -230,11 +230,133 @@ class TrainingTest(unittest.TestCase):
         self.assertEqual(after["journal"][0]["note"], "Não sair com a dama cedo")
 
     def test_home(self):
-        self.assertEqual(len(srv.api_home()["bots"]), 8)
+        self.assertEqual(len(srv.api_home()["bots"]), len(content.BOTS))
 
     def test_session_id_cannot_escape_the_folder(self):
         with self.assertRaises(KeyError):
             store.load_session("../training")
+
+
+class RatedTest(unittest.TestCase):
+    def test_glicko_reference_example(self):
+        """Exemplo do artigo de Glickman, aplicado um adversário por vez."""
+        value, rd = rating.update(1500, 200, 1400, 30, 1)
+        self.assertAlmostEqual(value, 1563.6, delta=1)
+        self.assertAlmostEqual(rd, 175.2, delta=1)
+
+    def rewind(self, s, seconds):
+        raw = store.load_session(s["id"])
+        raw["clock"]["since"] -= seconds
+        store.save_session(raw)
+
+    def versus(self, **kw):
+        return create(**{"kind": "play", "bot": 1, "color": "white", "versus": True, "time": "3+2", **kw})
+
+    def test_versus_has_no_help_and_changes_rating_once(self):
+        s = play_out(self.versus(), ["f2f3", "e7e5"])
+        played = store.load_training()["ratings"].get("blitz", {}).get("games", 0)
+        for fn, req in (
+            (srv.api_hint, srv.HintRequest()), (srv.api_coach, srv.PlyRequest(ply=1)),
+            (srv.api_branch, srv.BranchRequest(ply=1)), (srv.api_eval, 1), (srv.api_undo, None),
+        ):
+            with self.assertRaises(HTTPException) as e:
+                fn(s["id"]) if req is None else fn(s["id"], req)
+            self.assertEqual(e.exception.status_code, 403)
+        end = srv.api_resign(s["id"])
+        self.assertEqual(end["rating"]["name"], "Blitz")
+        self.assertLess(end["rating"]["after"], end["rating"]["before"])
+        srv.api_session(s["id"])
+        self.assertEqual(store.load_training()["ratings"]["blitz"]["games"], played + 1)
+        with self.assertRaises(HTTPException):
+            srv.api_undo(s["id"])
+
+    def test_clock_counts_and_flag_falls(self):
+        s = self.versus(time="3+2")
+        s = move(s, "e2e4")
+        self.assertIsNone(s["clock_now"]["running"])
+        s = srv.api_reply(s["id"])
+        self.assertEqual(s["clock_now"]["running"], "white")
+        self.rewind(s, 60)
+        s = move(srv.api_session(s["id"]), "d2d3")
+        self.assertAlmostEqual(s["clock_now"]["white"], 122, delta=1)
+        s = srv.api_reply(s["id"])
+        self.assertIn("%clk", srv.pgn_of(store.load_session(s["id"])))
+        self.rewind(s, 500)
+        end = srv.api_session(s["id"])
+        self.assertEqual((end["status"], end["outcome"]["reason"], end["outcome"]["winner"]), ("finished", "tempo", "black"))
+
+    def test_undo_gives_the_time_back(self):
+        s = move(self.versus(versus=False), "e2e4")
+        s = srv.api_reply(s["id"])
+        self.rewind(s, 90)
+        s = srv.api_reply(move(s, "d2d3")["id"])
+        self.assertAlmostEqual(srv.api_undo(s["id"])["clock_now"]["white"], 180, delta=1)
+
+    def test_chess960(self):
+        s = create(kind="play", bot=1, color="white", chess960=True)
+        self.assertNotEqual(s["initial_fen"], chess.STARTING_FEN)
+        move(s, "a2a3")
+        self.assertEqual(len(srv.api_reply(s["id"])["moves"]), 2)
+        raw = create(kind="analysis", fen="4k3/8/8/8/8/8/8/1R2K1R1 w - - 0 1")
+        data = store.load_session(raw["id"])
+        data.update(chess960=True, initial_fen="4k3/8/8/8/8/8/8/1R2K1R1 w GB - 0 1")
+        store.save_session(data)
+        s = srv.api_session(raw["id"])
+        self.assertIn("e1g1", [m["uci"] for m in s["position"]["legal"]["e1"]])
+        s = move(s, "e1b1")
+        self.assertEqual(s["moves"][0]["san"], "O-O-O")
+        self.assertIn("Chess960", srv.pgn_of(store.load_session(raw["id"])))
+        self.assertTrue(create(kind="analysis", pgn=srv.pgn_of(store.load_session(raw["id"])))["chess960"])
+        r = srv.api_analyze(srv.AnalyzeRequest(fen=s["position"]["fen"], chess960=True, time_limit=0.1))
+        self.assertTrue(r["analysis"]["best_move"])
+
+    def test_opponents_are_in_order(self):
+        ratings = [b["rating"] for b in content.BOTS]
+        self.assertEqual(ratings, sorted(ratings))
+        self.assertEqual(len({b["id"] for b in content.BOTS}), len(ratings))
+
+
+class RushTest(unittest.TestCase):
+    def solve(self, s, right=True):
+        raw = store.load_session(s["id"])
+        item, board = raw["queue"][raw["index"]], srv.puzzle_board(raw)
+        uci = item["solution"][raw["step"]]
+        if not right:
+            for m in board.legal_moves:
+                after = board.copy()
+                after.push(m)
+                if m.uci() != uci and not after.is_checkmate():
+                    uci = m.uci()
+                    break
+        return srv.api_solve(s["id"], srv.MoveRequest(uci=uci, ply=raw["step"]))
+
+    def test_score_lives_and_review(self):
+        s = create(kind="puzzles", rush=180)
+        for _ in range(12):
+            s = self.solve(s)
+            self.assertTrue(s["correct"])
+        solved = sum(r["ok"] for r in s["results"])
+        self.assertGreaterEqual(solved, 8)
+        while s["step"]:
+            s = self.solve(s)
+        solved = sum(r["ok"] for r in s["results"])
+        for _ in range(3):
+            s = self.solve(s, right=False)
+        self.assertEqual(s["status"], "finished")
+        self.assertGreater(s["clock_now"]["white"], 100)
+        self.assertEqual(srv.api_home()["stats"]["rush"]["180"], solved)
+        self.assertEqual(len(create(kind="puzzles", source="missed", game=s["id"])["results"]), 0)
+
+    def test_time_runs_out(self):
+        s = create(kind="puzzles", rush=300)
+        for fn, req in ((srv.api_hint, srv.HintRequest()), (srv.api_reveal, None)):
+            with self.assertRaises(HTTPException):
+                fn(s["id"], req) if req else fn(s["id"])
+        raw = store.load_session(s["id"])
+        raw["rush"]["started"] -= 301
+        store.save_session(raw)
+        self.assertEqual(self.solve(s)["results"], [])
+        self.assertEqual(srv.api_session(s["id"])["status"], "finished")
 
 
 class FriendTest(unittest.TestCase):
@@ -312,6 +434,20 @@ class FriendTest(unittest.TestCase):
         self.refused(403, srv.api_branch, self.sid, srv.BranchRequest(ply=1))
         self.assertEqual(self.guest("api/eval/1")[0], 403)
         self.assertEqual(s["status"], "active")
+
+    def test_clock_and_chess960_with_a_friend(self):
+        self.s = srv.api_friend(srv.FriendRequest(name="Ana", color="white", time="5+0", chess960=True))
+        self.sid = self.s["id"]
+        self.join()
+        move(self.s, "a2a3")
+        state = self.guest("api/move", {"uci": "a7a6", "ply": 1})[1]
+        self.assertEqual((state["clock_now"]["running"], state["initial_fen"]), ("white", self.s["initial_fen"]))
+        raw = store.load_session(self.sid)
+        raw["clock"]["since"] -= 400
+        store.save_session(raw)
+        self.assertEqual(self.guest("api/state")[1]["outcome"]["winner"], "black")
+        again = srv.api_friend_rematch(self.sid)
+        self.assertEqual((again["time"], again["chess960"], again["color"]), ("5+0", True, "black"))
 
     def test_draw_by_agreement(self):
         self.join()
