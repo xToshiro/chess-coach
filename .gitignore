@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+# Baixado por iniciar.py
+engine/
+# Partidas e progresso do usuário
+games/
+# Livros opcionais, ver README
+books/polyglot/

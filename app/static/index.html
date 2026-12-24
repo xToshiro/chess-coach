@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Chess Coach</title>
+  <link rel="icon" href="/pieces/wN.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <nav id="nav" aria-label="Principal">
+    <a class="brand" href="#/"><img src="/pieces/wN.svg" alt="" /><span>Chess Coach</span></a>
+    <a href="#/" data-nav=""><img src="/pieces/wK.svg" alt="" /><span>Início</span></a>
+    <a href="#/jogar" data-nav="jogar"><img src="/pieces/wP.svg" alt="" /><span>Jogar</span></a>
+    <a href="#/problemas" data-nav="problemas"><img src="/pieces/wQ.svg" alt="" /><span>Problemas</span></a>
+    <a href="#/aberturas" data-nav="aberturas"><img src="/pieces/wB.svg" alt="" /><span>Aberturas</span></a>
+    <a href="#/finais" data-nav="finais"><img src="/pieces/wR.svg" alt="" /><span>Finais</span></a>
+    <a href="#/analise" data-nav="analise"><svg viewBox="0 0 28 28" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="6.5"/><path d="m17 17 6 6"/></svg><span>Análise</span></a>
+    <a href="#/historico" data-nav="historico"><svg viewBox="0 0 28 28" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="14" cy="14" r="9"/><path d="M14 9v5l3.5 2.5"/></svg><span>Histórico</span></a>
+    <a href="#/progresso" data-nav="progresso"><svg viewBox="0 0 28 28" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 20l6-7 4 3 8-10"/></svg><span>Progresso</span></a>
+    <label class="nav-toggle"><input type="checkbox" id="sound" /> Sons</label>
+  </nav>
+  <main id="main" tabindex="-1"></main>
+  <dialog id="dialog"></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

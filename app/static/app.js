@@ -1,0 +1,762 @@
+import { Board, parseFen, pieceUrl } from "./board.js";
+
+const main = document.getElementById("main"), dialog = document.getElementById("dialog");
+const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+const TAGS = { book: "♗", best: "★", excellent: "!", good: "✓", inaccuracy: "?!", mistake: "?", blunder: "??" };
+const LABELS = { best: "Melhor lance", excellent: "Excelente", good: "Bom", book: "De livro", inaccuracy: "Imprecisão", mistake: "Erro", blunder: "Erro grave" };
+const BAD = ["inaccuracy", "mistake", "blunder"];
+const COACH_IMG = "/pieces/wN.svg";
+const other = c => (c === "white" ? "black" : "white");
+const fig = san => san.replace(/[KQRBN]/g, c => ({ K: "♚", Q: "♛", R: "♜", B: "♝", N: "♞" })[c]);
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const prefs = {
+  get: (k, d) => { try { return JSON.parse(localStorage.getItem("cc." + k)) ?? d; } catch { return d; } },
+  set: (k, v) => localStorage.setItem("cc." + k, JSON.stringify(v)),
+};
+
+// Template que escapa tudo, menos o que já é HTML nosso.
+class Safe { constructor(s) { this.s = s; } toString() { return this.s; } }
+const esc = v => v instanceof Safe ? v.s : Array.isArray(v) ? v.map(esc).join("") : v == null || v === false ? "" :
+  String(v).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const h = (s, ...v) => new Safe(s.reduce((a, t, i) => a + esc(v[i - 1]) + t));
+const $ = (sel, root = main) => root.querySelector(sel);
+const put = (el, html) => { el.innerHTML = esc(html); };
+
+async function api(path, body, method) {
+  let res;
+  try {
+    res = await fetch("/api" + path, {
+      method: method || (body ? "POST" : "GET"),
+      headers: body ? { "Content-Type": "application/json" } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch { throw new Error("Sem resposta do servidor. Ele ainda está rodando?"); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Algo deu errado. Tente de novo.");
+  return data;
+}
+
+let toastTimer;
+function toast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg; t.classList.add("on");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("on"), 3500);
+}
+const guard = fn => async (...a) => { try { return await fn(...a); } catch (e) { toast(e.message); } };
+
+// --- Sons -----------------------------------------------------------------------
+const soundBox = document.getElementById("sound");
+soundBox.checked = prefs.get("sound", true);
+soundBox.onchange = () => prefs.set("sound", soundBox.checked);
+let audio;
+function sound(kind) {
+  if (!soundBox.checked) return;
+  audio ||= new AudioContext();
+  const tones = { move: [[210, 0]], capture: [[150, 0], [110, .03]], check: [[420, 0], [560, .07]], good: [[520, 0], [780, .09]], bad: [[190, 0], [140, .1]] }[kind];
+  for (const [f, at] of tones) {
+    const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + at;
+    o.type = "triangle"; o.frequency.value = f;
+    g.gain.setValueAtTime(.22, t); g.gain.exponentialRampToValueAtTime(.001, t + .11);
+    o.connect(g).connect(audio.destination); o.start(t); o.stop(t + .12);
+  }
+}
+const moveSound = san => sound(/[+#]/.test(san) ? "check" : san.includes("x") ? "capture" : "move");
+
+// --- Peças da interface ----------------------------------------------------------
+function mini(fen, color = "white") {
+  const map = parseFen(fen), cells = [];
+  for (let r = 0; r < 8; r++) for (let f = 0; f < 8; f++) {
+    const sq = color === "black" ? "hgfedcba"[f] + (r + 1) : "abcdefgh"[f] + (8 - r);
+    cells.push(h`<i class="${(r + f) % 2 ? "d" : ""}">${map[sq] ? h`<img src="${pieceUrl(map[sq])}" alt="">` : ""}</i>`);
+  }
+  return h`<div class="mini" aria-hidden="true">${cells}</div>`;
+}
+const BOT_IMG = ["", "wP", "bP", "wN", "bN", "bB", "bR", "bQ", "bK"];
+const botImg = id => pieceUrl(BOT_IMG[id] || "bK");
+const tag = code => h`<span class="tag ${code}" title="${LABELS[code]}">${TAGS[code]}</span>`;
+const when = iso => new Date(iso).toLocaleDateString("pt-BR", { day: "numeric", month: "short" }) + ", " + iso.slice(11, 16);
+
+function status(s) {
+  if (s.kind === "puzzles") return `${s.solved} de ${s.total} resolvidos` + (s.status === "active" ? ", em andamento" : "");
+  if (s.status === "active") return s.kind === "analysis" ? `${s.plies} lances` : "Em andamento";
+  if (s.kind === "opening") return "Linha concluída";
+  if (s.kind === "endgame") return s.success ? "Objetivo cumprido" : "Não deu desta vez";
+  return s.outcome.winner === null ? "Empate" : (s.outcome.winner === s.color ? "Vitória" : "Derrota") + ` por ${s.outcome.reason}`;
+}
+const sessionRow = s => h`<div class="session">${mini(s.fen, s.color || "white")}
+  <div><a href="#/s/${s.id}">${s.title}</a><div class="muted small">${status(s)}${s.accuracy != null ? `, precisão ${s.accuracy}%` : ""}${s.checkpoints ? `, ${s.checkpoints} checkpoint${s.checkpoints > 1 ? "s" : ""}` : ""}</div></div>
+  <span class="muted small when">${when(s.updated_at)}</span>
+  <button class="quiet" data-delete="${s.id}" aria-label="Excluir ${s.title}">Excluir</button></div>`;
+
+function bindDelete(refresh) {
+  main.querySelectorAll("[data-delete]").forEach(b => b.onclick = async () => {
+    if (await ask("Excluir sessão?", "Ela sai do histórico e não dá para recuperar.", "Excluir")) guard(async () => {
+      await api("/sessions/" + b.dataset.delete, null, "DELETE"); refresh();
+    })();
+  });
+}
+
+// Diálogo com formulário; devolve os valores ou null.
+function form(title, body, ok) {
+  put(dialog, h`<form method="dialog"><h2>${title}</h2>${body}<div class="row fill"><button type="button" data-cancel>Cancelar</button><button class="primary" value="ok">${ok}</button></div></form>`);
+  dialog.returnValue = "";
+  $("[data-cancel]", dialog).onclick = () => dialog.close();
+  dialog.showModal();
+  return new Promise(done => dialog.onclose = () =>
+    done(dialog.returnValue === "ok" ? Object.fromEntries(new FormData(dialog.querySelector("form"))) : null));
+}
+const ask = (title, text, ok) => form(title, h`<p>${text}</p>`, ok);
+const colorPicker = (value, random = true) => h`<fieldset class="choices compact"><legend>Você joga de</legend>
+  ${[["white", "Brancas", "wK"], ...(random ? [["random", "Sorteio", "wP"]] : []), ["black", "Pretas", "bK"]].map(([v, n, p]) =>
+    h`<label class="choice"><input type="radio" name="color" value="${v}" ${v === value ? "checked" : ""}><span>${n}</span></label>`)}</fieldset>`;
+const botSelect = (bots, value) => h`<label>Adversário<select name="bot">${bots.map(b => h`<option value="${b.id}" ${b.id === value ? "selected" : ""}>${b.id}. ${b.name}, ${b.tag.toLowerCase()}</option>`)}</select></label>`;
+
+const start = guard(async body => { const s = await api("/sessions", body); location.hash = "#/s/" + s.id; });
+
+// --- Páginas ---------------------------------------------------------------------
+async function home() {
+  const d = await api("/home");
+  if (!d.profile) return welcome(d);
+  const t = d.stats.today, st = d.stats, bot = d.bots.find(b => b.id === d.suggest.bot), op = d.openings.find(o => o.id === d.suggest.opening);
+  const pDone = t.puzzles >= t.puzzles_goal, all = pDone && t.opening && t.game;
+  const step = (done, img, title, text, act, label) => h`<li class="${done ? "done" : ""}"><img src="${pieceUrl(img)}" alt="">
+    <div><h3>${title}</h3><p class="muted small">${text}</p></div>
+    <div class="row">${done ? h`<span class="done-mark">Feito</span>` : h`<button class="primary" data-act="${act}">${label}</button>`}</div></li>`;
+  put(main, h`<div class="page">
+    <header><h1>${all ? "Treino de hoje concluído" : "Treino de hoje"}</h1>
+      <p class="muted">${all ? "Bom trabalho. Se quiser continuar, reveja sua última partida." : "Três passos curtos, ajustados ao seu nível e aos seus erros."}</p></header>
+    <div class="home-grid">
+      <section>
+        <ol class="plan panel">
+          ${step(pDone, "wQ", "Aquecer com problemas", `${t.puzzles} de ${t.puzzles_goal} hoje` + (st.mistakes_due ? `. Você tem ${st.mistakes_due} ${st.mistakes_due > 1 ? "erros seus" : "erro seu"} para rever.` : ""), "puzzles", "Resolver")}
+          ${step(t.opening, "wB", `Praticar: ${op.name}`, op.idea, "opening", "Praticar")}
+          ${step(t.game, "wP", `Jogar contra ${bot.name}`, `${bot.tag}. ${bot.about}`, "game", "Jogar")}
+        </ol>
+        ${d.resume ? h`<h2>Continue de onde parou</h2><div class="list">${sessionRow(d.resume)}</div>` : ""}
+      </section>
+      <section class="panel"><div class="row between"><h2>Seu progresso</h2><a href="#/progresso">Ver detalhes</a></div><dl class="stats">
+        <div><dt>Dias seguidos</dt><dd>${st.streak}</dd></div>
+        <div><dt>Precisão recente</dt><dd>${st.accuracy != null ? st.accuracy + "%" : "Sem dados"}</dd></div>
+        <div><dt>Partidas</dt><dd>${st.games}</dd><span class="muted small">${st.wins} V, ${st.draws} E, ${st.losses} D</span></div>
+        <div><dt>Problemas certos</dt><dd>${st.puzzles_solved}</dd><span class="muted small">de ${st.puzzles_tried} tentados</span></div>
+      </dl>
+      <label class="small muted">Seu nível<select id="profile">${d.profiles.map(p => h`<option value="${p.id}" ${p.id === d.profile ? "selected" : ""}>${p.name}</option>`)}</select></label></section>
+    </div>
+    ${d.recent.length ? h`<section><div class="row between"><h2>Sessões recentes</h2><a href="#/historico">Ver todas</a></div><div class="list">${d.recent.map(sessionRow)}</div></section>` : ""}
+  </div>`);
+  const acts = {
+    puzzles: () => start({ kind: "puzzles", count: t.puzzles_goal - t.puzzles, level: d.suggest.puzzle_level }),
+    opening: () => start({ kind: "opening", ref: op.id, guided: !op.drills }),
+    game: () => start({ kind: "play", bot: bot.id, color: "random" }),
+  };
+  main.querySelectorAll("[data-act]").forEach(b => b.onclick = acts[b.dataset.act]);
+  $("#profile").onchange = guard(async e => { await api("/profile", { profile: e.target.value }); home(); });
+  bindDelete(guard(home));
+}
+
+function welcome(d) {
+  put(main, h`<div class="page"><header><h1>Vamos montar seu treino</h1><p class="muted">Escolha o que mais combina com você. Dá para mudar depois.</p></header>
+    <div class="choices">${d.profiles.map((p, i) => h`<button class="choice" data-p="${p.id}"><img src="${pieceUrl(["wP", "wN", "wR", "wQ"][i])}" alt=""><span style="text-align:left"><strong>${p.name}</strong><span class="muted small">${p.about}</span></span></button>`)}</div></div>`);
+  main.querySelectorAll("[data-p]").forEach(b => b.onclick = guard(async () => { await api("/profile", { profile: b.dataset.p }); home(); }));
+}
+
+async function playPage() {
+  const d = await api("/home");
+  put(main, h`<form class="page"><header><h1>Nova partida</h1><p class="muted">A partida é salva a cada lance. Você pode sair e continuar depois.</p></header>
+    <fieldset class="choices"><legend>Adversário</legend>${d.bots.map(b => h`<label class="choice"><input type="radio" name="bot" value="${b.id}" ${b.id === d.suggest.bot ? "checked" : ""}>
+      <img src="${botImg(b.id)}" alt=""><span><strong>${b.name}</strong><span class="small">${b.tag}${b.id === d.suggest.bot ? ", sugerido" : ""}</span><br><span class="muted small">${b.about}</span></span></label>`)}</fieldset>
+    ${colorPicker("random")}
+    <label><input type="checkbox" name="coach" checked> Treinador comenta cada lance durante a partida</label>
+    <div style="max-width:420px"><button class="primary big">Jogar</button></div></form>`);
+  $("form").onsubmit = e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    start({ kind: "play", bot: +f.get("bot"), color: f.get("color"), coach: f.has("coach") });
+  };
+}
+
+async function puzzlesPage() {
+  const d = await api("/home"), due = d.stats.mistakes_due;
+  const levels = [[1, "Mate em 1", "Iniciante"], [2, "Ganhar material", "Casual"], [3, "Mate em 2 e combinações curtas", "Intermediário"], [4, "Mate em 3", "Avançado"]];
+  put(main, h`<div class="page"><header><h1>Problemas</h1><p class="muted">Os que você erra voltam no dia seguinte. Os que acerta voltam cada vez mais espaçados.</p></header>
+    <section class="panel"><h2>Meus erros</h2><p class="muted">${due ? `${due} ${due > 1 ? "posições das suas partidas prontas" : "posição das suas partidas pronta"} para rever.` : "Revise uma partida e os erros dela aparecem aqui como problemas."}</p>
+      <div><button class="primary" id="mine" ${due ? "" : "disabled"}>Rever meus erros</button></div></section>
+    <form><fieldset class="choices"><legend>Nível</legend>${levels.map(([v, n, t]) => h`<label class="choice"><input type="radio" name="level" value="${v}" ${v === d.suggest.puzzle_level ? "checked" : ""}><span><strong>${n}</strong><span class="muted small">${t}</span></span></label>`)}</fieldset>
+      <br><fieldset class="choices compact"><legend>Quantidade</legend>${[5, 10, 20].map(n => h`<label class="choice"><input type="radio" name="count" value="${n}" ${n === 10 ? "checked" : ""}><span>${n}</span></label>`)}</fieldset>
+      <br><div style="max-width:420px"><button class="primary big">Começar</button></div></form></div>`);
+  $("#mine").onclick = () => start({ kind: "puzzles", source: "mine", count: 10 });
+  $("form").onsubmit = e => { e.preventDefault(); const f = new FormData(e.target); start({ kind: "puzzles", level: +f.get("level"), count: +f.get("count") }); };
+}
+
+const LEVEL_NAMES = ["", "Iniciante", "Casual", "Intermediário", "Avançado"];
+async function openingsPage() {
+  const d = await api("/home");
+  const group = (color, title) => h`<section><h2>${title}</h2><div class="cards">${d.openings.filter(o => o.color === color).map(o => h`<article class="card"><div data-line="${o.id}"></div>
+    <div><h3>${o.name}</h3><p class="small muted">${LEVEL_NAMES[o.level]}${o.mastered ? ". Dominada" : o.drills ? `. Praticada ${o.drills}x` : ""}</p><p class="small">${o.idea}</p>
+    <div class="row"><button class="${o.drills ? "" : "primary"}" data-o="${o.id}" data-g="1">Aprender</button><button class="${o.drills ? "primary" : ""}" data-o="${o.id}">Praticar</button></div></div></article>`)}</div></section>`;
+  put(main, h`<div class="page"><header><h1>Aberturas</h1><p class="muted">Aprender mostra cada lance. Praticar pede que você se lembre.</p></header>${group("white", "De brancas")}${group("black", "De pretas")}</div>`);
+  for (const o of d.openings) put($(`[data-line="${o.id}"]`), mini(o.fen, o.color));
+  main.querySelectorAll("[data-o]").forEach(b => b.onclick = () => start({ kind: "opening", ref: b.dataset.o, guided: !!b.dataset.g }));
+}
+
+async function endgamesPage() {
+  const d = await api("/home");
+  put(main, h`<div class="page"><header><h1>Finais</h1><p class="muted">Você joga contra o Stockfish em força máxima, sem margem para lances soltos.</p></header>
+    <div class="cards">${d.endgames.map(e => h`<article class="card">${mini(e.fen, e.color)}<div><h3>${e.name}</h3>
+      <p class="small muted">${LEVEL_NAMES[e.level]}. ${e.goal === "win" ? "Vença" : "Empate"} de ${e.color === "white" ? "brancas" : "pretas"}${e.done ? ". Concluído" : ""}</p><p class="small">${e.idea}</p>
+      <div class="row"><button class="${e.done ? "" : "primary"}" data-e="${e.id}">${e.done ? "Jogar de novo" : "Jogar"}</button></div></div></article>`)}</div></div>`);
+  main.querySelectorAll("[data-e]").forEach(b => b.onclick = () => start({ kind: "endgame", ref: b.dataset.e }));
+}
+
+async function analysisPage() {
+  put(main, h`<div class="page"><header><h1>Análise</h1><p class="muted">Explore posições com o motor ou traga uma partida que você jogou em outro lugar.</p></header>
+    <section class="panel"><h2>Tabuleiro livre</h2><div><button class="primary" id="free">Abrir tabuleiro</button></div></section>
+    <form class="panel" id="pgn"><section><h2>Importar partida (PGN)</h2><textarea name="pgn" rows="6" aria-label="PGN" placeholder="1. e4 e5 2. Nf3 Nc6 ..."></textarea>
+      <div class="row"><button class="primary">Importar</button><label class="btn">Escolher arquivo<input type="file" accept=".pgn,.txt" hidden></label></div></section></form>
+    <form class="panel" id="fen"><section><h2>Começar de uma posição (FEN)</h2><input type="text" name="fen" aria-label="FEN" placeholder="${START}"><div><button>Abrir posição</button></div></section></form></div>`);
+  $("#free").onclick = () => start({ kind: "analysis" });
+  $("[type=file]").onchange = async e => { $("textarea").value = await e.target.files[0].text(); };
+  $("#pgn").onsubmit = e => { e.preventDefault(); const pgn = $("textarea").value.trim(); if (pgn) start({ kind: "analysis", pgn }); else toast("Cole o PGN primeiro."); };
+  $("#fen").onsubmit = e => { e.preventDefault(); const fen = $("[name=fen]").value.trim(); if (fen) start({ kind: "analysis", fen }); else toast("Cole o FEN primeiro."); };
+}
+
+const KINDS = { play: "Partidas", puzzles: "Problemas", opening: "Aberturas", endgame: "Finais", analysis: "Análises" };
+async function historyPage(filter = "") {
+  const all = await api("/sessions"), list = all.filter(s => !filter || s.kind === filter);
+  put(main, h`<div class="page"><header><h1>Histórico</h1></header>
+    <div class="row">${[["", "Tudo"], ...Object.entries(KINDS)].map(([k, n]) => h`<button data-f="${k}" aria-pressed="${k === filter}" class="${k === filter ? "primary" : ""}">${n}</button>`)}</div>
+    ${list.length ? h`<div class="list">${list.map(sessionRow)}</div>` : h`<p class="empty">Nenhuma sessão aqui ainda. <a href="#/jogar">Jogue uma partida</a> para começar.</p>`}</div>`);
+  main.querySelectorAll("[data-f]").forEach(b => b.onclick = guard(() => historyPage(b.dataset.f)));
+  bindDelete(guard(() => historyPage(filter)));
+}
+
+async function progressPage() {
+  const p = await api("/progress"), today = new Date().toLocaleDateString("sv");
+  const bars = (rows, unit) => { const max = unit ? 100 : Math.max(...rows.map(r => r.count)); return h`<div class="bars">${rows.map(r => { const v = unit ? r.value : r.count;
+    return h`<span>${r.name}</span><span class="track" title="${r.name}: ${v}${unit}${unit ? ` em ${r.count}` : ""}"><i class="fill-bar" style="width:${v / max * 100}%"></i></span><b>${v}${unit}</b>`; })}</div>`; };
+  const assess = (items, empty) => items.length ? h`<ul class="assess">${items.map((w, i) => h`<li><span>${w.text}</span>${w.go ? h`<a class="btn" href="#/${w.go}">Treinar</a>` : w.level || w.mine ? h`<button data-w="${i}">Treinar</button>` : ""}</li>`)}</ul>` : h`<p class="muted">${empty}</p>`;
+  const record = (title, rows, first) => rows.length ? h`<section class="panel"><h2>${title}</h2><table><thead><tr><th>${first}</th><th class="num">V</th><th class="num">E</th><th class="num">D</th></tr></thead><tbody>
+    ${rows.map(r => h`<tr><td>${r.name}${r.color ? h` <span class="muted small">${r.color === "white" ? "brancas" : "pretas"}</span>` : ""}</td><td class="num">${r.win}</td><td class="num">${r.draw}</td><td class="num">${r.loss}</td></tr>`)}</tbody></table></section>` : "";
+  const RES = { win: "vitória", draw: "empate", loss: "derrota" };
+  const days = p.journal.some(d => d.date === today) ? p.journal : [{ date: today, win: 0, draw: 0, loss: 0, solved: 0, tried: 0, studies: [], mistakes: 0, note: "" }, ...p.journal];
+  const summary = d => {
+    const n = d.win + d.draw + d.loss, parts = [];
+    if (n) parts.push(`${n} partida${n > 1 ? "s" : ""} (${d.win} V, ${d.draw} E, ${d.loss} D)`, d.mistakes === 1 ? "1 erro sério" : `${d.mistakes} erros sérios`);
+    if (d.tried) parts.push(`${d.solved} de ${d.tried} problemas certos`);
+    if (d.studies.length) parts.push("estudou " + d.studies.join(", "));
+    return parts.length ? parts.join("; ") + "." : "Nenhum treino registrado.";
+  };
+  put(main, h`<div class="page"><header><h1>Progresso</h1><p class="muted">Calculado a partir das suas partidas e problemas. Variantes não entram no placar.</p></header>
+    <div class="cols"><section class="panel"><h2>Pontos fortes</h2>${assess(p.strong, "Aparecem depois de algumas partidas e problemas.")}</section>
+      <section class="panel" id="weak"><h2>A melhorar</h2>${assess(p.weak, "Ainda não há dados suficientes para apontar um padrão.")}</section></div>
+    <section class="panel"><h2>Precisão por partida</h2>${p.trend.length > 1 ? h`<div id="trend"></div><details><summary class="small muted">Ver como tabela</summary><table><thead><tr><th>Data</th><th>Adversário</th><th>Resultado</th><th class="num">Erros sérios</th><th class="num">Precisão</th></tr></thead><tbody>
+      ${[...p.trend].reverse().map(g => h`<tr><td>${g.date.split("-").reverse().join("/")}</td><td><a href="#/s/${g.id}">${g.bot}</a></td><td>${RES[g.result]}</td><td class="num">${g.mistakes}</td><td class="num">${g.accuracy}%</td></tr>`)}</tbody></table></details>` : h`<p class="muted">Termine duas partidas com o treinador ligado, ou revise-as, para ver a evolução.</p>`}</section>
+    <div class="cols">${p.phases.length ? h`<section class="panel"><h2>Precisão por fase</h2>${bars(p.phases, "%")}</section>` : ""}
+      ${p.themes.length ? h`<section class="panel"><h2>Acerto por tipo de problema</h2>${bars(p.themes, "%")}</section>` : ""}
+      ${p.motifs.length ? h`<section class="panel"><h2>Tipos de erro mais comuns</h2>${bars(p.motifs, "")}</section>` : ""}
+      ${record("Placar por adversário", p.bots, "Adversário")}${record("Suas aberturas", p.openings, "Abertura")}</div>
+    <section class="panel"><h2>Diário de treino</h2>${days.map(d => h`<div class="day"><strong>${d.date === today ? "Hoje" : new Date(d.date + "T12:00").toLocaleDateString("pt-BR", { weekday: "short", day: "numeric", month: "short" })}</strong><div><p>${summary(d)}</p><textarea rows="1" maxlength="2000" data-note="${d.date}" aria-label="Anotação de ${d.date}" placeholder="O que você aprendeu?">${d.note}</textarea></div></div>`)}</section></div>`);
+  $("#weak").querySelectorAll("[data-w]").forEach(b => b.onclick = () => { const w = p.weak[b.dataset.w]; start(w.mine ? { kind: "puzzles", source: "mine", count: 10 } : { kind: "puzzles", level: w.level, count: 10 }); });
+  main.querySelectorAll("[data-note]").forEach(a => a.onchange = guard(async () => { await api("/note", { date: a.dataset.note, text: a.value }); toast("Anotação salva."); }));
+  if (p.trend.length > 1) trendChart($("#trend"), p.trend, RES);
+}
+
+function trendChart(el, rows, RES) {
+  const lo = Math.min(60, Math.floor(Math.min(...rows.map(r => r.accuracy)) / 20) * 20), y = v => (100 - v) / (100 - lo) * 100, x = i => i / (rows.length - 1) * 100;
+  const ticks = []; for (let v = lo; v <= 100; v += 20) ticks.push(v);
+  put(el, h`<div class="trend">${ticks.map(v => h`<span class="y" style="top:${y(v) * 1.9}px">${v}%</span>`)}<div class="plot"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Precisão nas últimas ${rows.length} partidas; valores na tabela abaixo">
+    ${ticks.map(v => h`<line x1="0" x2="100" y1="${y(v)}" y2="${y(v)}" stroke="#45413d" vector-effect="non-scaling-stroke"/>`)}
+    <polyline points="${rows.map((r, i) => `${x(i)},${y(r.accuracy)}`).join(" ")}" fill="none" stroke="#81b64c" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+    <line class="cur" y1="0" y2="100" stroke="#b5b0aa" vector-effect="non-scaling-stroke" visibility="hidden"/></svg><i class="pt"></i><div class="tip" hidden></div></div></div><p class="muted small">Da partida mais antiga à mais recente. Clique num ponto para abrir a partida.</p>`);
+  const svg = $("svg", el), pt = $(".pt", el), tip = $(".tip", el), cur = $(".cur", el), end = rows.length - 1;
+  const dot = i => { pt.style.left = x(i) + "%"; pt.style.top = y(rows[i].accuracy) + "%"; };
+  const idx = e => { const b = svg.getBoundingClientRect(); return Math.max(0, Math.min(end, Math.round((e.clientX - b.left) / b.width * end))); };
+  dot(end);
+  svg.style.cursor = "pointer";
+  svg.onpointermove = e => {
+    const i = idx(e), r = rows[i]; dot(i);
+    cur.setAttribute("x1", x(i)); cur.setAttribute("x2", x(i)); cur.setAttribute("visibility", "visible");
+    put(tip, h`<b>${r.accuracy}%</b>${r.bot}, ${RES[r.result]}, ${r.date.split("-").reverse().join("/")}`);
+    tip.hidden = false; tip.style.left = x(i) < 60 ? `calc(${x(i)}% + 10px)` : "auto"; tip.style.right = x(i) < 60 ? "auto" : `calc(${100 - x(i)}% + 10px)`;
+  };
+  svg.onpointerleave = () => { tip.hidden = true; cur.setAttribute("visibility", "hidden"); dot(end); };
+  svg.onclick = e => { location.hash = "#/s/" + rows[idx(e)].id; };
+}
+
+// --- Sessão no tabuleiro -----------------------------------------------------------
+let live = null; // tela de sessão aberta
+
+class Screen {
+  constructor(s, bots) {
+    this.s = s; this.bots = bots; this.alive = true; this.busy = false;
+    this.ply = s.moves.length;
+    this.orientation = s.kind === "puzzles" ? s.puzzle.color : s.color || "white";
+    this.note = null; this.hint = null; this.arrows = []; this.info = null;
+    put(main, h`<div class="play"><div class="board-col"><div class="strip" id="top"></div><div class="evalbar" id="eval" hidden></div><div class="board" id="board" role="application"></div><div class="strip" id="bottom"></div></div><aside class="side" id="side"></aside></div>`);
+    this.board = new Board($("#board"), uci => this.userMove(uci));
+    this.draw();
+    if (s.kind === "puzzles") return;
+    if (s.kind === "analysis") this.engineLines();
+    else this.opponent().then(() => this.coachPending());
+  }
+
+  // Executa uma ação por vez e ignora respostas se a tela já mudou.
+  async run(fn) {
+    if (this.busy) return;
+    this.busy = true;
+    try { await fn(); } catch (e) { if (this.alive) { toast(e.message); await this.reload(); } }
+    this.busy = false;
+    if (this.alive) this.draw();
+  }
+  async reload() {
+    try { this.s = await api("/sessions/" + this.s.id); this.ply = Math.min(this.ply, this.s.moves.length); } catch { /* o aviso já foi mostrado */ }
+  }
+  act(path, body = {}) { return api(`/sessions/${this.s.id}${path}`, body); }
+  get atEnd() { return this.ply === this.s.moves.length; }
+  fenAt(ply) { return ply ? this.s.moves[ply - 1].fen : this.s.initial_fen; }
+
+  // --- Lances ---
+  async userMove(uci) {
+    const s = this.s;
+    this.hint = null; this.note = null; this.arrows = [];
+    if (s.kind === "puzzles") return this.solve(uci);
+    if (!this.atEnd || (s.kind === "analysis" ? false : s.status !== "active")) {
+      return this.run(async () => { const v = await this.act("/branch", { ply: this.ply, kind: "analysis", move: uci }); toast("Variante aberta. A original continua salva."); location.hash = "#/s/" + v.id; });
+    }
+    await this.run(async () => {
+      const n = await this.act("/move", { uci, ply: s.moves.length });
+      this.s = n;
+      if (n.wrong) {
+        sound("bad");
+        this.note = { code: "mistake", label: "Fora da linha", text: n.wrong.text };
+        this.arrows = [{ uci: n.wrong.uci, color: "#4aa3df" }];
+        return;
+      }
+      this.ply = n.moves.length;
+      moveSound(n.moves.at(-1).san);
+      this.draw();
+      await this.opponent(true);
+    });
+    this.s.kind === "analysis" ? this.engineLines() : this.coachPending();
+  }
+
+  async opponent(inRun) {
+    const s = this.s;
+    if (s.kind === "analysis" || s.status !== "active" || s.position.turn === s.color) return;
+    const go = async () => {
+      this.thinking = true; this.draw();
+      try {
+        const [n] = await Promise.all([this.act("/reply"), wait(350)]);
+        if (!this.alive) return;
+        const follow = this.atEnd;
+        this.s = n;
+        if (follow) this.ply = n.moves.length;
+        moveSound(n.moves.at(-1).san);
+      } finally { this.thinking = false; }
+    };
+    return inRun ? go() : this.run(go);
+  }
+
+  // Avalia em segundo plano os lances ainda sem comentário.
+  async coachPending() {
+    if (this.coaching || !this.s.coach || !["play", "endgame"].includes(this.s.kind)) return;
+    this.coaching = true;
+    try {
+      for (;;) {
+        const i = this.s.moves.findLastIndex(m => !m.feedback);
+        if (i < 0 || !this.alive || i < this.s.moves.length - 6) break;
+        await this.evaluate(i + 1);
+        if (this.alive) this.draw();
+      }
+    } catch { /* o lance foi desfeito; o próximo dispara de novo */ }
+    this.coaching = false;
+  }
+  async evaluate(ply) {
+    const r = await this.act("/coach", { ply }), m = this.s.moves[ply - 1];
+    if (m) Object.assign(m, { feedback: r.feedback, eval: r.eval });
+  }
+
+  async engineLines() {
+    const fen = this.fenAt(this.ply), me = (this.lineReq = {});
+    this.info = null; this.draw();
+    await wait(120);
+    if (this.lineReq !== me || !this.alive) return;
+    try {
+      const r = await api("/analyze", { fen });
+      if (this.lineReq !== me || !this.alive) return;
+      this.info = r; this.draw();
+    } catch (e) { toast(e.message); }
+  }
+
+  go(ply) {
+    ply = Math.max(0, Math.min(this.s.moves.length, ply));
+    if (ply === this.ply) return;
+    if (ply === this.ply + 1) moveSound(this.s.moves[ply - 1].san);
+    this.ply = ply; this.hint = null; this.arrows = []; this.note = null; this.reading = null;
+    this.draw();
+    if (this.s.kind === "analysis") this.engineLines();
+  }
+
+  // --- Ajuda ---
+  askHint() {
+    return this.run(async () => {
+      const level = this.hint ? 2 : 1, r = await this.act("/hint", { level });
+      this.hint = { ...r, level };
+      this.arrows = r.uci ? [{ uci: r.uci, color: "#4aa3df" }] : [];
+    });
+  }
+  explain() {
+    return this.run(async () => {
+      const color = this.s.color || (this.fenAt(this.ply).includes(" w ") ? "white" : "black");
+      this.reading = await api("/explain", { fen: this.fenAt(this.ply), color });
+    });
+  }
+  undo() {
+    return this.run(async () => {
+      this.s = await this.act("/undo"); this.ply = this.s.moves.length;
+      this.note = this.hint = this.reading = null; this.arrows = [];
+    }).then(() => this.s.kind === "analysis" && this.engineLines());
+  }
+  async retry(ply) {
+    // Volta ao momento do erro. Na última jogada desfaz; antes disso, abre uma variante.
+    if (this.s.kind !== "analysis" && this.s.status === "active" && ply >= this.s.moves.length - 1) return this.undo();
+    return this.branch(ply - 1);
+  }
+  async checkpoint() {
+    const ply = this.ply, f = await form("Marcar checkpoint", h`<label>Nome<input type="text" name="name" maxlength="60" placeholder="Lance ${Math.floor(ply / 2) + 1}" autofocus></label><p class="muted small">Você poderá voltar a esta posição e jogar variantes a partir dela.</p>`, "Salvar");
+    if (f) this.run(async () => { this.s = await this.act("/checkpoints", { ply, name: f.name }); toast("Checkpoint salvo."); });
+  }
+  async branch(ply) {
+    const d = this.s, turn = this.fenAt(ply).includes(" w ") ? "white" : "black";
+    const f = await form("Jogar uma variante daqui", h`<p class="muted">Abre uma nova partida a partir desta posição. A original não muda.</p>${botSelect(this.bots, d.bot && d.kind !== "endgame" ? d.bot : d.kind === "endgame" ? 8 : 3)}${colorPicker(d.color || turn, false)}`, "Jogar daqui");
+    if (f) this.run(async () => { const v = await this.act("/branch", { ply, kind: "play", bot: +f.bot, color: f.color }); location.hash = "#/s/" + v.id; });
+  }
+  analyseFrom(ply) { return this.run(async () => { const v = await this.act("/branch", { ply, kind: "analysis" }); location.hash = "#/s/" + v.id; }); }
+  async resign() {
+    if (await ask("Desistir da partida?", "Ela conta como derrota, mas você ainda pode revisar.", "Desistir")) this.run(async () => { this.s = await this.act("/resign"); });
+  }
+
+  review() {
+    return this.run(async () => {
+      const n = this.s.moves.length;
+      for (let ply = 1; ply <= n && this.alive; ply++) {
+        this.progress = [ply, n];
+        if (ply % 2) this.drawSide();
+        if (!this.s.moves[ply - 1].feedback) await this.evaluate(ply);
+      }
+      this.progress = null;
+      if (!this.alive) return;
+      this.s = await this.act("/review");
+      if (this.s.new_mistakes) toast(`${this.s.new_mistakes} ${this.s.new_mistakes > 1 ? "erros viraram problemas" : "erro virou problema"} para treinar.`);
+    }).finally(() => (this.progress = null));
+  }
+  nextMistake() {
+    const mine = m => !this.s.color || m.color === this.s.color, bad = m => m.feedback && BAD.includes(m.feedback.code) && mine(m);
+    let i = this.s.moves.findIndex((m, k) => k >= this.ply && bad(m));
+    if (i < 0) i = this.s.moves.findIndex(bad);
+    if (i < 0) return toast("Nenhum erro nesta partida.");
+    this.go(i + 1);
+  }
+
+  // --- Problemas ---
+  async solve(uci) {
+    await this.run(async () => {
+      const n = await this.act("/solve", { uci, ply: this.s.step });
+      this.s = n;
+      if (!n.correct) { sound("bad"); this.note = { code: "mistake", label: "Tente de novo", text: n.text }; return; }
+      sound(n.solved_current ? "good" : "move");
+      this.note = n.solved_current ? { code: "best", label: n.failed ? "Agora sim" : "Resolvido", text: n.text } : { code: "good", label: "Certo, continue", text: "Procure o próximo lance." };
+      await this.playFrames(n.frames);
+    });
+  }
+  async playFrames(frames) {
+    for (const [i, f] of frames.entries()) {
+      if (i) await wait(420);
+      if (!this.alive) return;
+      this.board.set({ fen: f.fen, orientation: this.orientation, last: f.uci });
+    }
+  }
+  reveal() {
+    return this.run(async () => {
+      this.hint = null; this.arrows = [];
+      const n = await this.act("/reveal"); this.s = n;
+      this.note = { code: "book", label: "Solução", text: n.text };
+      await this.playFrames(n.frames);
+      this.s.position.fen = n.frames.at(-1).fen; this.s.puzzle.last = n.frames.at(-1).uci;
+    });
+  }
+  next() {
+    return this.run(async () => {
+      this.s = await this.act("/next"); this.note = this.hint = null; this.arrows = [];
+      this.orientation = this.s.puzzle.color;
+    });
+  }
+
+  // --- Desenho ---
+  draw() {
+    if (!this.alive) return;
+    const s = this.s, puzzle = s.kind === "puzzles";
+    const m = !puzzle && this.ply ? s.moves[this.ply - 1] : null;
+    const fen = puzzle ? s.position.fen : this.fenAt(this.ply);
+    const turn = fen.includes(" w ") ? "white" : "black";
+    let legal = {};
+    if (puzzle) legal = s.solved_current || s.status !== "active" ? {} : s.position.legal;
+    else if (this.busy || this.thinking) legal = {};
+    else if (this.atEnd) legal = s.kind === "analysis" || (s.status === "active" && turn === s.color) ? s.position.legal : {};
+    else if (s.kind === "analysis" && this.info) legal = this.info.position.legal;
+    if (this.busy && puzzle) legal = {};
+    let arrows = [...this.arrows];
+    const showCoach = m?.feedback && (s.coach || s.summary);
+    if (showCoach && BAD.includes(m.feedback.code) && !this.hint && (s.kind === "analysis" || s.status !== "active" || !this.atEnd))
+      arrows.push({ uci: m.feedback.best_uci, color: "#81b64c" });
+    if (s.kind === "opening" && s.next && this.atEnd && turn === s.color && !this.busy) arrows = [{ uci: s.next, color: "#81b64c" }];
+    if (s.kind === "analysis" && this.info?.analysis.best_move && !arrows.length) arrows.push({ uci: this.info.analysis.best_move, color: "#4aa3df" });
+    const check = this.atEnd && !puzzle || puzzle ? s.position.check : m && /[+#]/.test(m.san) ? Object.entries(parseFen(fen)).find(([, c]) => c === (turn === "white" ? "wK" : "bK"))[0] : null;
+    this.board.set({
+      fen, legal, orientation: this.orientation, last: puzzle ? s.puzzle.last : m?.uci, check, arrows, hint: this.hint && !this.hint.uci ? this.hint.from : null,
+      tag: showCoach ? { sq: m.uci.slice(2, 4), code: m.feedback.code, icon: TAGS[m.feedback.code] } : null,
+      label: `Vez das ${turn === "white" ? "brancas" : "pretas"}.` + (m ? ` Último lance: ${m.san}.` : ""),
+    });
+    this.drawStrips(fen, turn);
+    this.drawEval(m);
+    this.drawSide();
+  }
+
+  drawStrips(fen, turn) {
+    const s = this.s, bot = this.bots.find(b => b.id === s.bot), full = { P: 8, N: 2, B: 2, R: 2, Q: 1 }, val = { P: 1, N: 3, B: 3, R: 5, Q: 9 };
+    const count = { w: {}, b: {} };
+    for (const c of Object.values(parseFen(fen))) count[c[0]][c[1]] = (count[c[0]][c[1]] || 0) + 1;
+    const sum = c => Object.entries(val).reduce((a, [p, v]) => a + v * (count[c][p] || 0), 0);
+    const strip = color => {
+      const me = color === "white" ? "w" : "b", them = me === "w" ? "b" : "w", diff = sum(me) - sum(them), taken = [];
+      if (s.initial_fen === START) for (const p of "PNBRQ") for (let i = count[them][p] || 0; i < full[p]; i++) taken.push(h`<img src="${pieceUrl(them + p)}" alt="">`);
+      const versus = ["play", "endgame"].includes(s.kind);
+      const name = versus ? (color === s.color ? "Você" : bot?.name || "Adversário") : s.headers?.[color === "white" ? "White" : "Black"] || (color === "white" ? "Brancas" : "Pretas");
+      const img = versus && color !== s.color ? botImg(s.bot) : pieceUrl(me + "K");
+      return h`<img class="avatar" src="${img}" alt=""><strong>${name}</strong><span class="captured">${taken}</span>${diff > 0 && s.kind !== "puzzles" ? h`<span class="muted small">+${diff}</span>` : ""}
+        ${this.thinking && turn === color ? h`<span class="thinking">pensando...</span>` : ""}`;
+    };
+    put($("#top"), strip(other(this.orientation)));
+    put($("#bottom"), strip(this.orientation));
+  }
+
+  drawEval(m) {
+    const s = this.s, el = $("#eval"), score = s.kind === "analysis" ? this.info?.analysis.score || m?.eval : m?.eval;
+    const show = s.kind === "analysis" || s.summary || (s.kind === "play" && s.coach && prefs.get("eval", false));
+    el.hidden = !show;
+    if (!show || (!score && this.ply)) return;
+    const cp = score?.cp_equiv ?? 20, pct = 100 / (1 + Math.exp(-.00368208 * cp));
+    el.classList.toggle("flip", this.orientation === "black");
+    const text = !score ? "" : score.type === "mate" ? score.display.replace("-", "") : Math.abs(cp / 100).toFixed(1);
+    put(el, h`<div style="height:${Math.max(3, Math.min(97, pct))}%"></div><span class="${cp >= 0 ? "w" : "b"}">${text}</span>`);
+  }
+
+  speech(head, text, extra) {
+    return h`<div class="block"><div class="speech"><img src="${COACH_IMG}" alt="Treinador"><div>${head ? h`<div class="verdict">${head}</div>` : ""}<p>${text}</p>${extra}</div></div></div>`;
+  }
+
+  coachBlock() {
+    const s = this.s, m = this.ply ? s.moves[this.ply - 1] : null;
+    if (this.hint) return this.speech("Dica", this.hint.text, this.hint.level < 2 ? h`<div class="row" style="margin-top:8px"><button data-a="hint">Mostrar o lance</button></div>` : "");
+    if (this.note) return this.speech(h`${tag(this.note.code)} ${this.note.label}`, this.note.text);
+    if (this.reading) {
+      const r = this.reading, list = (items, cls) => h`<ul class="pc-list">${items.map(t => h`<li class="${cls}">${t}</li>`)}</ul>`;
+      const calm = !r.pros.length && !r.cons.length && !r.threat ? "Nada se destaca ainda. Desenvolva as peças e proteja o rei." : "";
+      return this.speech(r.verdict, calm, h`${r.pros.length ? h`<strong class="small">Vantagens</strong>${list(r.pros, "pro")}` : ""}${r.cons.length ? h`<strong class="small">Problemas</strong>${list(r.cons, "con")}` : ""}
+        ${r.threat ? h`<p style="margin-top:8px">${r.threat}</p>` : ""}${r.plan ? h`<p style="margin-top:8px">${r.plan}</p><p class="muted small">Sequência: ${r.line.join(" ")}</p>` : ""}`);
+    }
+    if (s.kind === "opening") {
+      if (s.status === "finished") return this.speech(s.errors ? `Linha concluída com ${s.errors} ${s.errors > 1 ? "deslizes" : "deslize"}` : "Linha concluída sem erros", s.idea);
+      return this.speech(null, s.idea, s.guided ? "" : h`<p class="muted small">Jogue a linha de memória.</p>`);
+    }
+    if (!s.coach && !s.summary) return "";
+    // Durante a partida, o comentário que interessa é o do seu último lance.
+    let ply = this.ply;
+    if (this.atEnd && s.status === "active" && s.color && m && m.color !== s.color) ply--;
+    const mv = ply ? s.moves[ply - 1] : null;
+    if (!mv) return s.kind === "endgame" ? this.speech(s.goal === "win" ? "Objetivo: vencer" : "Objetivo: empatar", s.idea) :
+      s.kind === "analysis" ? "" : this.speech(null, "Boa partida. Comento cada lance seu e, se quiser, dou dicas ou deixo você voltar.");
+    if (!mv.feedback) return this.coaching || this.busy ? this.speech(null, "Avaliando o lance...") : "";
+    const f = mv.feedback, bad = BAD.includes(f.code), mine = !s.color || mv.color === s.color;
+    // Textos falam com quem jogou; no lance do adversário mostramos só a classificação e a alternativa.
+    const text = mine || !bad ? f.text : `O adversário errou. Melhor era ${fig(f.best_san)}.`;
+    return this.speech(h`${tag(f.code)} ${fig(mv.san)}: ${f.label.toLowerCase()}`, text, h`
+      ${mine && (f.pros.length || f.cons.length) ? h`<ul class="pc-list" style="margin-top:6px">${f.pros.map(t => h`<li class="pro">${t}</li>`)}${f.cons.map(t => h`<li class="con">${t}</li>`)}</ul>` : ""}
+      ${bad ? h`<p class="muted small" style="margin-top:6px">Linha melhor: ${f.best_line.map(fig).join(" ")}</p>` : ""}
+      ${bad && mine && s.color ? h`<div class="row" style="margin-top:8px"><button data-retry="${ply}">Tentar de novo</button></div>` : ""}`);
+  }
+
+  movesBlock() {
+    const s = this.s, first = s.initial_fen.includes(" b ") ? 1 : 0, no = +s.initial_fen.split(" ")[5] || 1, cells = [];
+    const flags = new Set((s.checkpoints || []).map(c => c.ply)), show = s.coach || s.summary;
+    if (!s.moves.length) return h`<p class="block muted small">Os lances aparecem aqui.</p>`;
+    s.moves.forEach((m, i) => {
+      const k = i + first;
+      if (k % 2 === 0 || !i) cells.push(h`<span>${no + Math.floor(k / 2)}.</span>`);
+      if (!i && first) cells.push(h`<span>...</span>`);
+      const f = show && m.feedback;
+      cells.push(h`<button data-ply="${i + 1}" ${i + 1 === this.ply ? h`aria-current="true"` : ""}>${fig(m.san)}${f && (BAD.includes(f.code) || (s.summary && f.code === "best")) ? tag(f.code) : ""}${flags.has(i + 1) ? h`<span class="flag" title="Checkpoint">⚑</span>` : ""}${s.summary && m.eval ? h`<small>${m.eval.display}</small>` : ""}</button>`);
+    });
+    return h`<div class="moves">${cells}</div>`;
+  }
+
+  checkpointsBlock() {
+    const s = this.s, pts = s.checkpoints || [], vars = s.variations || [];
+    if (!pts.length && !vars.length && !s.parent) return "";
+    return h`<div class="block"><h3>Checkpoints e variantes</h3>${s.parent ? h`<p class="small">Variante de <a href="#/s/${s.parent.id}">${s.parent.title}</a>, a partir do lance ${Math.floor(s.parent.ply / 2) + 1}.</p>` : ""}
+      ${pts.map(c => h`<div class="row between"><button class="quiet" data-ply="${c.ply}">⚑ ${c.name}</button><span class="row"><button data-branch="${c.ply}">Jogar daqui</button><button class="quiet" data-unflag="${c.ply}" aria-label="Remover checkpoint ${c.name}">✕</button></span></div>`)}
+      ${vars.map(v => h`<div class="small"><a href="#/s/${v.id}">${v.kind === "play" ? "Partida" : "Análise"} desde o lance ${Math.floor(v.from_ply / 2) + 1}</a> <span class="muted">${status(v)}</span></div>`)}</div>`;
+  }
+
+  reviewBlock() {
+    const s = this.s, r = s.summary;
+    if (this.progress) return h`<div class="block"><p>Revisando lance ${this.progress[0]} de ${this.progress[1]}</p><progress value="${this.progress[0]}" max="${this.progress[1]}"></progress></div>`;
+    if (!r) return "";
+    const versus = !!s.color, a = versus ? s.color : "white", b = other(a);
+    const rows = Object.keys(LABELS).filter(c => r[a].counts[c] || r[b].counts[c]);
+    return h`<div class="block">${r.advice ? h`<p>${r.advice}</p>` : ""}<div class="acc"><span class="muted small">Precisão</span><span class="n small">${versus ? "Você" : "Brancas"}</span><span class="n small">${versus ? "Adversário" : "Pretas"}</span>
+      <span></span><span class="n hero">${r[a].accuracy ?? "–"}</span><span class="n hero">${r[b].accuracy ?? "–"}</span>
+      ${rows.map(c => h`<span class="lbl">${tag(c)} ${LABELS[c]}</span><span class="n">${r[a].counts[c]}</span><span class="n">${r[b].counts[c]}</span>`)}</div></div>
+      <div class="block"><h3>Chance de vitória das brancas</h3>${this.graph()}</div>`;
+  }
+
+  graph() {
+    const p = this.s.moves.map(m => 100 / (1 + Math.exp(-.00368208 * Math.max(-1000, Math.min(1000, m.eval.cp_equiv)))));
+    const x = i => p.length > 1 ? (i / (p.length - 1)) * 100 : 50, pts = p.map((v, i) => `${x(i).toFixed(2)},${(100 - v).toFixed(2)}`).join(" ");
+    const at = this.ply ? x(this.ply - 1) : 0;
+    return h`<div class="graph"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Chance de vitória das brancas lance a lance; os valores estão na lista de lances">
+      <line x1="0" x2="100" y1="50" y2="50" stroke="#b5b0aa" stroke-width="1.5" stroke-dasharray="6 4" vector-effect="non-scaling-stroke"/>
+      <polygon points="0,100 ${pts} 100,100" fill="#81b64c" opacity=".12"/><polyline points="${pts}" fill="none" stroke="#81b64c" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+      <line class="cur" x1="${at}" x2="${at}" y1="0" y2="100" stroke="#f1efec" stroke-width="1" vector-effect="non-scaling-stroke"/></svg><div class="tip" hidden></div></div>`;
+  }
+
+  bindGraph() {
+    const g = $(".graph");
+    if (!g) return;
+    const svg = $("svg", g), tip = $(".tip", g), cur = $(".cur", g), n = this.s.moves.length, home = cur.getAttribute("x1");
+    const idx = e => { const b = svg.getBoundingClientRect(); return Math.max(0, Math.min(n - 1, Math.round((e.clientX - b.left) / b.width * (n - 1)))); };
+    svg.onpointermove = e => {
+      const i = idx(e), m = this.s.moves[i], x = n > 1 ? i / (n - 1) * 100 : 50;
+      cur.setAttribute("x1", x); cur.setAttribute("x2", x);
+      tip.hidden = false; tip.textContent = `${m.eval.display}  ${Math.floor(i / 2) + 1}${m.color === "white" ? "." : "..."} ${fig(m.san)}`;
+      tip.style.left = x < 50 ? x + 2 + "%" : "auto"; tip.style.right = x < 50 ? "auto" : 102 - x + "%";
+    };
+    svg.onpointerleave = () => { tip.hidden = true; cur.setAttribute("x1", home); cur.setAttribute("x2", home); };
+    svg.onclick = e => this.go(idx(e) + 1);
+  }
+
+  linesBlock() {
+    if (this.s.kind !== "analysis") return "";
+    if (!this.info) return h`<div class="block"><p class="muted small">Analisando...</p></div>`;
+    const a = this.info.analysis;
+    return h`<div class="block"><p class="muted small">${a.engine}${a.depth ? `, profundidade ${a.depth}` : ""}</p>${a.lines.map(l => h`<button class="line" data-uci="${l.pv_uci[0]}"><b>${l.score.display}</b><span>${l.pv_san.map(fig).join(" ")}</span></button>`)}
+      ${this.info.book.length ? h`<p class="small"><span class="muted">No livro:</span> ${this.info.book.map(b => `${fig(b.san)} ${Math.round(b.percent)}%`).join(", ")}</p>` : ""}</div>`;
+  }
+
+  drawSide() {
+    const s = this.s, side = $("#side");
+    if (!side) return;
+    const scroll = $(".scroll", side)?.scrollTop || 0;
+    if (s.kind === "puzzles") this.drawPuzzleSide(side);
+    else this.drawGameSide(side);
+    const on = (sel, fn) => side.querySelectorAll(sel).forEach(b => b.onclick = () => fn(b));
+    const acts = {
+      hint: () => this.askHint(), explain: () => this.explain(), undo: () => this.undo(), resign: () => this.resign(),
+      flip: () => { this.orientation = other(this.orientation); this.draw(); }, flag: () => this.checkpoint(), branch: () => this.branch(this.ply),
+      analyse: () => this.analyseFrom(this.ply), review: () => this.review(), mistake: () => this.nextMistake(), reveal: () => this.reveal(), next: () => this.next(),
+      first: () => this.go(0), prev: () => this.go(this.ply - 1), fwd: () => this.go(this.ply + 1), last: () => this.go(s.moves.length),
+      eval: () => { prefs.set("eval", !prefs.get("eval", false)); this.draw(); },
+      train: () => start({ kind: "puzzles", source: "mine", count: 10, game: s.id }),
+      again: () => start(s.kind === "play" ? { kind: "play", bot: s.bot, color: other(s.color), coach: s.coach } : { kind: s.kind, ref: s.ref }),
+      practice: () => start({ kind: "opening", ref: s.ref, guided: false }),
+      more: () => start({ kind: "puzzles", count: s.total, level: +(s.title.match(/\d/) || [2])[0] }),
+    };
+    on("[data-a]", b => acts[b.dataset.a]());
+    on("[data-ply]", b => this.go(+b.dataset.ply));
+    on("[data-retry]", b => this.retry(+b.dataset.retry));
+    on("[data-branch]", b => this.branch(+b.dataset.branch));
+    on("[data-unflag]", b => this.run(async () => { this.s = await api(`/sessions/${s.id}/checkpoints/${b.dataset.unflag}`, null, "DELETE"); }));
+    on("[data-uci]", b => !this.busy && this.userMove(b.dataset.uci));
+    this.bindGraph();
+    const box = $(".scroll", side), cur = $(".moves [aria-current]", side);
+    if (box) {
+      box.scrollTop = scroll;
+      if (cur && this.scrolled !== this.ply) {
+        const c = cur.getBoundingClientRect(), b = box.getBoundingClientRect();
+        if (c.bottom > b.bottom) box.scrollTop += c.bottom - b.bottom + 6;
+        else if (c.top < b.top) box.scrollTop -= b.top - c.top + 6;
+      }
+      this.scrolled = this.ply;
+    }
+  }
+
+  drawGameSide(side) {
+    const s = this.s, active = s.status === "active", versus = ["play", "endgame"].includes(s.kind), n = s.moves.length;
+    const myTurn = active && this.atEnd && !this.busy && s.position.turn === s.color;
+    const mine = s.moves.some(m => m.color === s.color);
+    const mistakes = s.summary && s.color ? s.summary[s.color].counts.mistake + s.summary[s.color].counts.blunder : 0;
+    const sub = !active ? status(s) : s.opening ? `${s.opening.eco} ${s.opening.name}` : s.kind === "endgame" ? (s.goal === "win" ? "Vença a posição" : "Segure o empate") : "";
+    let foot;
+    if (!active) {
+      foot = s.kind === "opening"
+        ? h`<div class="row fill">${s.guided ? h`<button class="primary" data-a="practice">Praticar de memória</button>` : h`<button data-a="again">Repetir</button>`}<button class="${s.guided ? "" : "primary"}" data-a="branch">Continuar jogando</button></div>`
+        : h`${!s.summary && n ? h`<button class="primary big" data-a="review" ${this.busy ? "disabled" : ""}>Revisar partida</button>` : ""}
+          <div class="row fill">${s.summary ? h`<button class="primary" data-a="mistake">Próximo erro</button>` : ""}${mistakes && s.kind === "play" ? h`<button data-a="train">Treinar erros</button>` : ""}<button data-a="again">${s.kind === "play" ? "Revanche" : "Tentar de novo"}</button></div>
+          <div class="row fill"><button data-a="flag">⚑ Checkpoint</button><button data-a="branch">Jogar daqui</button><button data-a="explain">Explicar</button></div>`;
+    } else if (!this.atEnd && s.kind !== "analysis") {
+      foot = h`<div class="row fill"><button data-a="flag">⚑ Checkpoint</button><button data-a="branch">Jogar daqui</button><button data-a="explain">Explicar</button></div><button class="primary" data-a="last">Voltar à posição atual</button>`;
+    } else if (s.kind === "analysis") {
+      foot = h`<div class="row fill"><button data-a="explain">Explicar</button><button data-a="flag">⚑ Checkpoint</button><button data-a="branch">Jogar daqui</button></div>
+        ${n ? h`<div class="row fill">${s.summary ? h`<button class="primary" data-a="mistake">Próximo erro</button>` : h`<button class="primary" data-a="review" ${this.busy ? "disabled" : ""}>Revisar partida</button>`}<button data-a="undo" ${this.atEnd ? "" : "disabled"}>Voltar lance</button></div>` : ""}`;
+    } else if (versus) {
+      foot = h`<div class="row fill"><button data-a="hint" ${myTurn ? "" : "disabled"}>Dica</button><button data-a="explain" ${this.busy ? "disabled" : ""}>Explicar</button><button data-a="undo" ${mine && !this.busy ? "" : "disabled"}>Voltar lance</button></div>
+        <div class="row fill"><button data-a="flag">⚑ Checkpoint</button><button data-a="resign" ${this.busy ? "disabled" : ""}>Desistir</button></div>`;
+    }
+    put(side, h`<header><h2>${s.title}</h2>${sub ? h`<p class="muted small">${sub}</p>` : ""}</header>
+      <div class="scroll">${this.coachBlock()}${this.linesBlock()}${this.reviewBlock()}${this.movesBlock()}${this.checkpointsBlock()}</div>
+      <footer><div class="row fill nav-moves"><button data-a="first" aria-label="Início">⏮</button><button data-a="prev" aria-label="Lance anterior">◀</button><button data-a="fwd" aria-label="Próximo lance">▶</button><button data-a="last" aria-label="Fim">⏭</button><button data-a="flip" aria-label="Girar tabuleiro">⇅</button></div>${foot}
+      <div class="row between small">${s.kind === "play" && s.coach && active ? h`<button class="quiet small" data-a="eval">${prefs.get("eval", false) ? "Ocultar" : "Mostrar"} avaliação</button>` : h`<span></span>`}${n ? h`<a href="/api/sessions/${s.id}/pgn" download>Baixar PGN</a>` : ""}</div></footer>`);
+  }
+
+  drawPuzzleSide(side) {
+    const s = this.s, done = s.status === "finished", ok = s.results.filter(r => r.ok).length;
+    const dots = h`<div class="dots">${Array.from({ length: s.total }, (_, i) => { const r = s.results[i]; return h`<i class="${r ? (r.ok ? "ok" : "no") : ""} ${i === s.index && !done ? "now" : ""}" title="Problema ${i + 1}">${r ? (r.ok ? "✓" : "✕") : ""}</i>`; })}</div>`;
+    if (done) {
+      put(side, h`<header><h2>Sessão concluída</h2></header><div class="scroll"><div class="block"><p style="font-size:24px;font-weight:700">${ok} de ${s.total}</p>${dots}<p>${ok === s.total ? "Tudo certo de primeira. Tente um nível acima." : "Os que você errou voltam na próxima sessão deste tipo."}</p></div></div>
+        <footer><button class="primary big" data-a="more" ${s.title.startsWith("Problemas") ? "" : "hidden"}>Mais ${s.total}</button><a class="btn" href="#/">Voltar ao início</a></footer>`);
+      return;
+    }
+    const turn = s.puzzle.color === "white" ? "Brancas jogam" : "Pretas jogam";
+    const lead = s.puzzle.played ? `Na partida você jogou ${s.puzzle.played}. Encontre um lance melhor.` : "Encontre o melhor lance.";
+    const box = this.hint && !s.solved_current ? this.speech("Dica", this.hint.text) : this.note ? this.speech(h`${tag(this.note.code)} ${this.note.label}`, this.note.text) : this.speech(turn, lead);
+    put(side, h`<header><h2>${s.puzzle.theme}</h2><p class="muted small">Problema ${s.index + 1} de ${s.total}. ${turn}</p></header>
+      <div class="scroll">${box}<div class="block">${dots}</div></div>
+      <footer>${s.solved_current ? h`<button class="primary big" data-a="next">${s.index + 1 < s.total ? "Próximo" : "Ver resultado"}</button>` :
+        h`<div class="row fill"><button data-a="hint">${this.hint ? "Mostrar o lance" : "Dica"}</button><button data-a="reveal">Ver solução</button></div><p class="muted small">Com dica, o problema volta para revisão.</p>`}</footer>`);
+  }
+}
+
+addEventListener("keydown", e => {
+  if (!live || dialog.open || e.target.closest("input, textarea, select") || live.s.kind === "puzzles") return;
+  const step = { ArrowLeft: () => live.go(live.ply - 1), ArrowRight: () => live.go(live.ply + 1), Home: () => live.go(0), End: () => live.go(live.s.moves.length) }[e.key];
+  if (step) { e.preventDefault(); step(); }
+});
+
+async function sessionPage(id) {
+  const [s, d] = await Promise.all([api("/sessions/" + id), api("/home")]);
+  if (location.hash === "#/s/" + id) live = new Screen(s, d.bots);
+}
+
+// --- Rotas -------------------------------------------------------------------------
+const routes = { "": home, jogar: playPage, problemas: puzzlesPage, aberturas: openingsPage, finais: endgamesPage, analise: analysisPage, historico: () => historyPage(), progresso: progressPage };
+async function route() {
+  if (live) live.alive = false;
+  live = null;
+  if (dialog.open) dialog.close();
+  const [, name = "", id] = location.hash.split("/");
+  document.querySelectorAll("[data-nav]").forEach(a => a.dataset.nav === name ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
+  try { await (name === "s" ? sessionPage(id) : (routes[name] || home)()); scrollTo(0, 0); }
+  catch (e) { put(main, h`<div class="page"><p class="empty">${e.message} <a href="#/">Voltar ao início</a></p></div>`); }
+}
+addEventListener("hashchange", route);
+route();

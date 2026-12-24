@@ -1,0 +1,1120 @@
+"""API do Chess Coach: sessões de treino, treinador e análise."""
+from __future__ import annotations
+
+import io
+import json
+import random
+from contextlib import asynccontextmanager
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+import chess
+import chess.pgn
+import chess.svg
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from app import coach, progress, store
+from app.books import OpeningDatabase, PolyglotManager
+from app.content import BOTS, ENDGAMES, OPENINGS, PROFILES
+from app.engine import EngineManager
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+PUZZLES_PATH = Path(__file__).resolve().parent / "data" / "puzzles.json"
+LIVE_STATE_PATH = store.DATA_DIR / "live_state.json"
+LIVE_PGN_PATH = store.DATA_DIR / "live_game.pgn"
+
+eco_db = OpeningDatabase()
+polyglot_mgr = PolyglotManager()
+engine_mgr = EngineManager()
+PACK: Dict[str, Dict[str, Any]] = {
+    p["id"]: p for p in (json.loads(PUZZLES_PATH.read_text(encoding="utf-8")) if PUZZLES_PATH.exists() else [])
+}
+BOT_BY_ID = {b["id"]: b for b in BOTS}
+OPENING_BY_ID = {o["id"]: o for o in OPENINGS}
+for _o in OPENINGS:  # posição final da linha, para a miniatura
+    _b = chess.Board()
+    for _san in _o["line"].split():
+        _b.push_san(_san)
+    _o["fen"] = _b.fen()
+ENDGAME_BY_ID = {e["id"]: e for e in ENDGAMES}
+
+DAILY_PUZZLES = 5
+# Dias até rever um problema, conforme os acertos seguidos.
+REVIEW_DAYS = [1, 3, 7, 16, 35]
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    yield
+    engine_mgr.close()
+
+
+app = FastAPI(title="Chess Coach", version="2.0.0", lifespan=lifespan)
+# Só aceita acesso desta máquina, mesmo se outro site tentar apontar para cá.
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+
+
+@app.exception_handler(KeyError)
+def not_found(_: Request, __: KeyError) -> JSONResponse:
+    return JSONResponse({"detail": "Não encontrado."}, status_code=404)
+
+
+def bad(msg: str, code: int = 400) -> HTTPException:
+    return HTTPException(status_code=code, detail=msg)
+
+
+# --- Posições e partidas -------------------------------------------------------
+
+
+def side(color: chess.Color) -> str:
+    return "white" if color == chess.WHITE else "black"
+
+
+def parse_fen(fen: str) -> chess.Board:
+    try:
+        board = chess.Board(fen)
+    except ValueError:
+        raise bad("FEN inválido.")
+    if not board.is_valid():
+        raise bad("Essa posição não é possível no xadrez.")
+    return board
+
+
+def board_at(s: Dict[str, Any], ply: Optional[int] = None) -> chess.Board:
+    board = chess.Board(s["initial_fen"])
+    for m in s["moves"][:ply]:
+        board.push_uci(m["uci"])
+    return board
+
+
+def add_move(s: Dict[str, Any], board: chess.Board, move: chess.Move) -> None:
+    entry = {"uci": move.uci(), "san": board.san(move), "color": side(board.turn)}
+    board.push(move)
+    entry["fen"] = board.fen()
+    s["moves"].append(entry)
+
+
+def outcome_of(board: chess.Board) -> Optional[Dict[str, Any]]:
+    """Fim de jogo, com empates por repetição e 50 lances aplicados automaticamente."""
+    o = board.outcome()
+    reasons = {
+        chess.Termination.CHECKMATE: "xeque-mate",
+        chess.Termination.STALEMATE: "afogamento",
+        chess.Termination.INSUFFICIENT_MATERIAL: "material insuficiente",
+    }
+    if o:
+        return {
+            "result": o.result(),
+            "winner": None if o.winner is None else side(o.winner),
+            "reason": reasons.get(o.termination, "empate"),
+        }
+    if board.is_repetition(3):
+        return {"result": "1/2-1/2", "winner": None, "reason": "repetição"}
+    if board.halfmove_clock >= 100:
+        return {"result": "1/2-1/2", "winner": None, "reason": "regra dos 50 lances"}
+    return None
+
+
+def legal_map(board: chess.Board) -> Dict[str, List[Dict[str, Any]]]:
+    out: Dict[str, List[Dict[str, Any]]] = {}
+    for m in board.legal_moves:
+        out.setdefault(chess.square_name(m.from_square), []).append(
+            {
+                "uci": m.uci(),
+                "to": chess.square_name(m.to_square),
+                "promotion": chess.piece_symbol(m.promotion) if m.promotion else None,
+            }
+        )
+    return out
+
+
+def position(board: chess.Board) -> Dict[str, Any]:
+    return {
+        "fen": board.fen(),
+        "turn": side(board.turn),
+        "check": chess.square_name(board.king(board.turn)) if board.is_check() else None,
+        "legal": legal_map(board),
+    }
+
+
+def finish_if_over(s: Dict[str, Any], board: chess.Board) -> None:
+    if s["kind"] not in ("play", "endgame"):
+        return
+    end = outcome_of(board)
+    if end:
+        finish(s, end)
+
+
+def finish(s: Dict[str, Any], end: Dict[str, Any]) -> None:
+    s["status"] = "finished"
+    s["finished_at"] = store.now()
+    s["outcome"] = end
+    if s["kind"] == "endgame":
+        s["success"] = end["winner"] == s["color"] or (s["goal"] == "draw" and end["winner"] is None)
+
+
+def pgn_of(s: Dict[str, Any]) -> str:
+    game = chess.pgn.Game()
+    you, bot = "Você", (BOT_BY_ID.get(s.get("bot")) or {}).get("name", "Adversário")
+    names = {"white": "Brancas", "black": "Pretas"}
+    if s["kind"] in ("play", "endgame"):
+        names = {"white": you, "black": bot} if s["color"] == "white" else {"white": bot, "black": you}
+    game.headers.update(
+        {
+            "Event": s["title"],
+            "Site": "Chess Coach",
+            "Date": s["created_at"][:10].replace("-", "."),
+            "White": names["white"],
+            "Black": names["black"],
+            "Result": (s.get("outcome") or {}).get("result", "*"),
+        }
+    )
+    if s.get("headers"):
+        game.headers.update(s["headers"])
+    if s["initial_fen"] != chess.STARTING_FEN:
+        game.headers["FEN"] = s["initial_fen"]
+        game.headers["SetUp"] = "1"
+    node: chess.pgn.GameNode = game
+    for m in s["moves"]:
+        node = node.add_variation(chess.Move.from_uci(m["uci"]))
+        fb = m.get("feedback")
+        if fb and fb["code"] in coach.BAD:
+            node.comment = f"{fb['label']}. {fb['text']}"
+    return str(game)
+
+
+def opening_of(s: Dict[str, Any]) -> Optional[Dict[str, str]]:
+    if s["initial_fen"] != chess.STARTING_FEN:
+        return None
+    return eco_db.lookup_history([m["uci"] for m in s["moves"]])
+
+
+def view(s: Dict[str, Any], **extra: Any) -> Dict[str, Any]:
+    """Sessão como o navegador a vê."""
+    out = {k: v for k, v in s.items() if k != "queue"}
+    if s["kind"] == "puzzles":
+        out.update(puzzle_view(s))
+    else:
+        out["position"] = position(board_at(s))
+        out["opening"] = opening_of(s)
+        out["checkpoints"] = s.get("checkpoints", [])
+        out["variations"] = variations(s["id"])
+    if s["kind"] == "opening":
+        line = s["line"]
+        ply = len(s["moves"])
+        out["next"] = line[ply] if s["guided"] and ply < len(line) else None
+        out["idea"] = OPENING_BY_ID[s["ref"]]["idea"]
+    if s["kind"] == "endgame":
+        out["idea"] = ENDGAME_BY_ID[s["ref"]]["idea"]
+    out.update(extra)
+    return out
+
+
+def variations(sid: str) -> List[Dict[str, Any]]:
+    return [
+        {**brief(s), "from_ply": s["parent"]["ply"]}
+        for s in store.all_sessions()
+        if (s.get("parent") or {}).get("id") == sid
+    ]
+
+
+def brief(s: Dict[str, Any]) -> Dict[str, Any]:
+    out = {
+        k: s.get(k)
+        for k in ("id", "kind", "title", "status", "color", "created_at", "updated_at", "outcome", "success", "bot",
+                  "parent")
+    }
+    out["plies"] = len(s["moves"])
+    out["checkpoints"] = len(s.get("checkpoints", []))
+    out["fen"] = s["moves"][-1]["fen"] if s["moves"] else s["initial_fen"]
+    if s.get("summary") and s.get("color"):
+        out["accuracy"] = s["summary"][s["color"]]["accuracy"]
+    if s["kind"] == "puzzles":
+        out["solved"] = sum(r["ok"] for r in s["results"])
+        out["total"] = len(s["queue"])
+        out["fen"] = s["queue"][min(s["index"], len(s["queue"]) - 1)]["fen"]
+    return out
+
+
+def write_live(s: Dict[str, Any], analysis: Dict[str, Any]) -> None:
+    """Grava a posição atual em games/ para coach_cli.py e outras ferramentas."""
+    board = board_at(s)
+    values = {p: v for p, v in coach.VALUES.items() if v}
+    white, black = (
+        sum(len(board.pieces(p, c)) * v for p, v in values.items()) for c in (chess.WHITE, chess.BLACK)
+    )
+    pgn = pgn_of(s)
+    end = outcome_of(board)
+    feedback = s["moves"][-1].get("feedback") if s["moves"] else None
+    live = {
+        "updated_at": store.now(),
+        "session_id": s["id"],
+        "session_kind": s["kind"],
+        "user_color": s.get("color"),
+        "fen": board.fen(),
+        "initial_fen": s["initial_fen"],
+        "turn": side(board.turn),
+        "fullmove_number": board.fullmove_number,
+        "in_check": board.is_check(),
+        "game_over": end is not None,
+        "result": end["result"] if end else "*",
+        "material": {"white": white, "black": black, "balance": white - black},
+        "opening": opening_of(s),
+        "book_moves": polyglot_mgr.lookup(board),
+        "uci_moves": [m["uci"] for m in s["moves"]],
+        "san_moves": [m["san"] for m in s["moves"]],
+        "pgn": pgn,
+        "board_ascii": str(board),
+        "analysis": analysis,
+        "last_move_feedback": {"san": s["moves"][-1]["san"], **feedback} if feedback else None,
+    }
+    store.write_text(LIVE_STATE_PATH, json.dumps(live, ensure_ascii=False, indent=2))
+    store.write_text(LIVE_PGN_PATH, pgn + "\n")
+
+
+# --- Requisições ---------------------------------------------------------------
+
+
+class CreateRequest(BaseModel):
+    kind: str
+    color: str = "white"  # white, black ou random
+    bot: int = 3
+    coach: bool = True
+    ref: Optional[str] = None  # abertura ou final escolhido
+    guided: bool = False
+    fen: Optional[str] = None
+    pgn: Optional[str] = None
+    moves: List[str] = Field(default_factory=list)
+    count: int = 5
+    level: Optional[int] = None
+    source: str = "mix"  # mix ou mine
+    game: Optional[str] = None  # só os erros desta partida
+
+
+class MoveRequest(BaseModel):
+    uci: str
+    ply: int
+
+
+class PlyRequest(BaseModel):
+    ply: int
+
+
+class CheckpointRequest(BaseModel):
+    ply: int
+    name: str = Field(default="", max_length=60)
+
+
+class BranchRequest(BaseModel):
+    ply: int
+    kind: str = "play"  # play continua contra um adversário; analysis abre no tabuleiro livre
+    bot: Optional[int] = None
+    color: Optional[str] = None
+    move: Optional[str] = None  # primeiro lance da variante
+
+
+class ExplainRequest(BaseModel):
+    fen: str
+    color: str = "white"
+
+
+class NoteRequest(BaseModel):
+    date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    text: str = Field(max_length=2000)
+
+
+class HintRequest(BaseModel):
+    level: int = 1
+
+
+class ProfileRequest(BaseModel):
+    profile: str
+
+
+class AnalyzeRequest(BaseModel):
+    fen: str
+    time_limit: float = 0.8
+
+
+class BookRequest(BaseModel):
+    name: str
+
+
+# --- Início e conteúdo ---------------------------------------------------------
+
+
+def progress_overview(sessions: List[Dict[str, Any]], training: Dict[str, Any]) -> Dict[str, Any]:
+    today = date.today()
+    days = set()
+    solved_today = opening_today = game_today = 0
+    for s in sessions:
+        done = s.get("finished_at")
+        if s["kind"] == "puzzles":
+            for r in s["results"]:
+                days.add(r["at"][:10])
+                solved_today += r["at"][:10] == today.isoformat()
+        if done and s["kind"] != "puzzles":
+            days.add(done[:10])
+            if done[:10] == today.isoformat():
+                opening_today += s["kind"] == "opening"
+                game_today += s["kind"] == "play"
+    # A sequência continua valendo se o treino de hoje ainda não começou.
+    cursor = today if today.isoformat() in days else today - timedelta(days=1)
+    streak = 0
+    while cursor.isoformat() in days:
+        streak += 1
+        cursor -= timedelta(days=1)
+
+    games = [s for s in sessions if s["kind"] == "play" and s["status"] == "finished" and not s.get("parent")]
+    wins = sum(s["outcome"]["winner"] == s["color"] for s in games)
+    draws = sum(s["outcome"]["winner"] is None for s in games)
+    acc = [
+        s["summary"][s["color"]]["accuracy"]
+        for s in games
+        if s.get("summary") and s["summary"][s["color"]]["accuracy"] is not None
+    ][:10]
+    results = [r for s in sessions if s["kind"] == "puzzles" for r in s["results"]]
+    due = [p for p in training["mine"] if is_due(training, p["id"])]
+    return {
+        "streak": streak,
+        "games": len(games),
+        "wins": wins,
+        "draws": draws,
+        "losses": len(games) - wins - draws,
+        "accuracy": round(sum(acc) / len(acc), 1) if acc else None,
+        "puzzles_solved": sum(r["ok"] for r in results),
+        "puzzles_tried": len(results),
+        "mistakes_due": len(due),
+        "today": {
+            "puzzles": min(solved_today, DAILY_PUZZLES),
+            "puzzles_goal": DAILY_PUZZLES,
+            "opening": opening_today > 0,
+            "game": game_today > 0,
+        },
+    }
+
+
+def suggested_bot(sessions: List[Dict[str, Any]], profile: Dict[str, Any]) -> int:
+    """Sobe após duas vitórias seguidas contra o mesmo adversário, desce após três derrotas."""
+    games = [s for s in sessions if s["kind"] == "play" and s["status"] == "finished" and not s.get("parent")]
+    if not games:
+        return profile["bot"]
+    bot = games[0]["bot"]
+    streak = []
+    for s in games:
+        if s["bot"] != bot:
+            break
+        streak.append(s["outcome"]["winner"])
+    colors = [s["color"] for s in games]
+    if len(streak) >= 2 and all(w == c for w, c in zip(streak[:2], colors)):
+        return min(8, bot + 1)
+    if len(streak) >= 3 and all(w and w != c for w, c in zip(streak[:3], colors)):
+        return max(1, bot - 1)
+    return bot
+
+
+@app.get("/api/home")
+def api_home() -> Dict[str, Any]:
+    sessions = store.all_sessions()
+    training = store.load_training()
+    profile = PROFILES.get(training["profile"] or "casual")
+    drilled: Dict[str, int] = {}
+    mastered: List[str] = []
+    for s in sessions:
+        if s["kind"] == "opening" and s["status"] == "finished":
+            drilled[s["ref"]] = drilled.get(s["ref"], 0) + 1
+            if not s["guided"] and not s["errors"] and s["ref"] not in mastered:
+                mastered.append(s["ref"])
+    level = min(4, profile["puzzles"])
+    fitting = [o for o in OPENINGS if o["level"] <= level]
+    next_opening = min(fitting, key=lambda o: (o["id"] in mastered, drilled.get(o["id"], 0), -o["level"]))
+    return {
+        "profile": training["profile"],
+        "profiles": [{"id": k, **v} for k, v in PROFILES.items()],
+        "stats": progress_overview(sessions, training),
+        "recent": [brief(s) for s in sessions[:6]],
+        "resume": next(
+            (brief(s) for s in sessions if s["status"] == "active" and s["kind"] != "analysis"), None
+        ),
+        "suggest": {"bot": suggested_bot(sessions, profile), "opening": next_opening["id"], "puzzle_level": level},
+        "bots": BOTS,
+        "openings": [
+            {**o, "drills": drilled.get(o["id"], 0), "mastered": o["id"] in mastered} for o in OPENINGS
+        ],
+        "endgames": [
+            {**e, "done": any(s["kind"] == "endgame" and s["ref"] == e["id"] and s.get("success") for s in sessions)}
+            for e in ENDGAMES
+        ],
+        "books": polyglot_mgr.list_books(),
+    }
+
+
+@app.post("/api/profile")
+def api_profile(req: ProfileRequest) -> Dict[str, Any]:
+    if req.profile not in PROFILES:
+        raise bad("Perfil desconhecido.")
+    with store.LOCK:
+        training = store.load_training()
+        training["profile"] = req.profile
+        store.save_training(training)
+    return {"ok": True}
+
+
+@app.get("/api/progress")
+def api_progress() -> Dict[str, Any]:
+    def name(s: Dict[str, Any]) -> Optional[str]:
+        return (opening_of(s) or {}).get("name")
+
+    return progress.build(store.all_sessions(), store.load_training(), PACK, name)
+
+
+@app.post("/api/note")
+def api_note(req: NoteRequest) -> Dict[str, Any]:
+    with store.LOCK:
+        training = store.load_training()
+        if req.text.strip():
+            training["notes"][req.date] = req.text.strip()
+        else:
+            training["notes"].pop(req.date, None)
+        store.save_training(training)
+    return {"ok": True}
+
+
+@app.post("/api/book")
+def api_book(req: BookRequest) -> Dict[str, Any]:
+    if not polyglot_mgr.set_active(req.name):
+        raise bad("Livro não encontrado.", 404)
+    return {"books": polyglot_mgr.list_books()}
+
+
+# --- Sessões -------------------------------------------------------------------
+
+
+@app.get("/api/sessions")
+def api_sessions() -> List[Dict[str, Any]]:
+    return [brief(s) for s in store.all_sessions()]
+
+
+@app.get("/api/sessions/{sid}")
+def api_session(sid: str) -> Dict[str, Any]:
+    return view(store.load_session(sid))
+
+
+@app.delete("/api/sessions/{sid}")
+def api_delete(sid: str) -> Dict[str, Any]:
+    store.load_session(sid)
+    store.delete_session(sid)
+    return {"ok": True}
+
+
+@app.get("/api/sessions/{sid}/pgn")
+def api_pgn(sid: str) -> PlainTextResponse:
+    s = store.load_session(sid)
+    if s["kind"] == "puzzles":
+        raise bad("Sessões de problemas não têm PGN.")
+    return PlainTextResponse(
+        pgn_of(s) + "\n", headers={"Content-Disposition": f'attachment; filename="chess-coach-{sid}.pgn"'}
+    )
+
+
+@app.post("/api/sessions")
+def api_create(req: CreateRequest) -> Dict[str, Any]:
+    if req.color not in ("white", "black", "random"):
+        raise bad("Cor inválida.")
+    color = random.choice(["white", "black"]) if req.color == "random" else req.color
+    s: Dict[str, Any] = {
+        "id": store.new_id(),
+        "kind": req.kind,
+        "created_at": store.now(),
+        "status": "active",
+        "initial_fen": chess.STARTING_FEN,
+        "moves": [],
+        "color": color,
+        "coach": req.coach,
+    }
+    if req.kind == "play":
+        bot = BOT_BY_ID.get(req.bot)
+        if not bot:
+            raise bad("Adversário desconhecido.")
+        s.update(title=f"Partida contra {bot['name']}", bot=req.bot)
+        replay(s, req.moves)
+    elif req.kind == "endgame":
+        e = ENDGAME_BY_ID[req.ref or ""]
+        s.update(title=e["name"], ref=e["id"], goal=e["goal"], color=e["color"], initial_fen=e["fen"], bot=8)
+    elif req.kind == "opening":
+        o = OPENING_BY_ID[req.ref or ""]
+        board = chess.Board()
+        line = [board.push_san(san).uci() for san in o["line"].split()]
+        s.update(title=o["name"], ref=o["id"], color=o["color"], line=line, guided=req.guided, errors=0)
+    elif req.kind == "analysis":
+        s["color"] = None
+        s["title"] = "Análise"
+        if req.pgn:
+            import_pgn(s, req.pgn)
+        else:
+            if req.fen:
+                s["initial_fen"] = parse_fen(req.fen).fen()
+            replay(s, req.moves)
+    elif req.kind == "puzzles":
+        build_queue(s, req)
+    else:
+        raise bad("Tipo de sessão desconhecido.")
+    store.save_session(s)
+    return view(s)
+
+
+def replay(s: Dict[str, Any], moves: List[str], board: Optional[chess.Board] = None) -> None:
+    board = board or chess.Board(s["initial_fen"])
+    for uci in moves:
+        try:
+            move = chess.Move.from_uci(uci)
+        except ValueError:
+            raise bad("Lance inválido.")
+        if move not in board.legal_moves:
+            raise bad("Lance ilegal na sequência.")
+        add_move(s, board, move)
+
+
+def import_pgn(s: Dict[str, Any], text: str) -> None:
+    game = chess.pgn.read_game(io.StringIO(text))
+    if game is None or game.errors or (not game.variations and "[" not in text):
+        raise bad("Não consegui ler esse PGN. Confira se ele está completo.")
+    board = game.board()
+    s["initial_fen"] = board.fen()
+    for move in game.mainline_moves():
+        add_move(s, board, move)
+    white, black = game.headers.get("White", "?"), game.headers.get("Black", "?")
+    if (white, black) != ("?", "?"):
+        s["title"] = f"{white} x {black}"
+    s["headers"] = {k: game.headers[k] for k in ("White", "Black", "Date", "Result") if k in game.headers}
+
+
+def editable(sid: str) -> Dict[str, Any]:
+    s = store.load_session(sid)
+    if s["status"] != "active":
+        raise bad("Esta sessão já terminou.", 409)
+    return s
+
+
+@app.post("/api/sessions/{sid}/move")
+def api_move(sid: str, req: MoveRequest) -> Dict[str, Any]:
+    with store.LOCK:
+        s = editable(sid)
+        if s["kind"] == "puzzles":
+            raise bad("Use a rota de problemas.")
+        if req.ply != len(s["moves"]):
+            raise bad("A posição mudou. Recarregue a sessão.", 409)
+        board = board_at(s)
+        try:
+            move = chess.Move.from_uci(req.uci)
+        except ValueError:
+            raise bad("Lance inválido.")
+        if move not in board.legal_moves:
+            raise bad("Lance ilegal nesta posição.")
+        if s["kind"] != "analysis" and side(board.turn) != s["color"]:
+            raise bad("Não é a sua vez.", 409)
+        if s["kind"] == "opening":
+            expected = chess.Move.from_uci(s["line"][len(s["moves"])])
+            if move != expected:
+                s["errors"] += 1
+                store.save_session(s)
+                return view(
+                    s,
+                    wrong={
+                        "text": f"{coach.fig(board.san(move))} não é o lance desta linha. "
+                        f"A linha segue com {coach.fig(board.san(expected))}, que {coach.describe(board, expected)}.",
+                        "uci": expected.uci(),
+                    },
+                )
+            add_move(s, board, move)
+            close_opening(s)
+        else:
+            add_move(s, board, move)
+            finish_if_over(s, board)
+        store.save_session(s)
+        return view(s)
+
+
+def close_opening(s: Dict[str, Any]) -> None:
+    if len(s["moves"]) >= len(s["line"]):
+        s["status"] = "finished"
+        s["finished_at"] = store.now()
+
+
+@app.post("/api/sessions/{sid}/reply")
+def api_reply(sid: str) -> Dict[str, Any]:
+    """Lance do adversário (ou da linha de abertura)."""
+    s = store.load_session(sid)
+    board = board_at(s)
+    if s["status"] != "active" or s["kind"] not in ("play", "endgame", "opening") or side(board.turn) == s["color"]:
+        return view(s)
+    if s["kind"] == "opening":
+        uci = s["line"][len(s["moves"])]
+    else:
+        bot = BOT_BY_ID[s["bot"]]
+        book_until = 0 if s["kind"] == "endgame" else (2 if bot["id"] <= 2 else 4 if bot["id"] <= 4 else 8)
+        uci = polyglot_mgr.pick(board) if board.fullmove_number <= book_until else None
+        uci = uci or engine_mgr.bot_move(board, bot)
+    with store.LOCK:
+        fresh = store.load_session(sid)
+        # O usuário pode ter desfeito ou desistido enquanto o motor pensava.
+        if fresh["status"] != "active" or [m["uci"] for m in fresh["moves"]] != [m["uci"] for m in s["moves"]]:
+            return view(fresh)
+        add_move(fresh, board, chess.Move.from_uci(uci))
+        if fresh["kind"] == "opening":
+            close_opening(fresh)
+        finish_if_over(fresh, board)
+        store.save_session(fresh)
+        return view(fresh)
+
+
+@app.post("/api/sessions/{sid}/coach")
+def api_coach(sid: str, req: PlyRequest) -> Dict[str, Any]:
+    """Avalia o lance de número `ply` (1 = primeiro) e guarda o comentário."""
+    s = store.load_session(sid)
+    if s["kind"] == "puzzles" or not 1 <= req.ply <= len(s["moves"]):
+        raise bad("Lance inexistente.", 409)
+    entry = s["moves"][req.ply - 1]
+    board = board_at(s, req.ply - 1)
+    move = chess.Move.from_uci(entry["uci"])
+    before = engine_mgr.analyze(board)
+    after_board = board.copy()
+    after_board.push(move)
+    after = engine_mgr.analyze(after_board)
+    end = outcome_of(after_board)
+    if end and not end["winner"] and not after["game_over"]:
+        # Empate por repetição ou 50 lances: o motor não o vê só pela posição.
+        after = {**after, "score": {"type": "cp", "value": 0, "cp_equiv": 0, "display": "0.00"}, "game_over": True}
+    in_book = s["initial_fen"] == chess.STARTING_FEN and req.ply <= 30 and eco_db.lookup(after_board) is not None
+    feedback = coach.judge(board, move, before, after, in_book)
+    with store.LOCK:
+        s = store.load_session(sid)
+        if req.ply > len(s["moves"]) or s["moves"][req.ply - 1]["fen"] != entry["fen"]:
+            raise bad("O lance foi desfeito.", 409)
+        s["moves"][req.ply - 1].update(feedback=feedback, eval=after["score"])
+        store.save_session(s)
+        if req.ply == len(s["moves"]):
+            write_live(s, after)
+    return {"ply": req.ply, "feedback": feedback, "eval": after["score"]}
+
+
+@app.post("/api/sessions/{sid}/hint")
+def api_hint(sid: str, req: HintRequest) -> Dict[str, Any]:
+    s = editable(sid)
+    if s["kind"] == "puzzles":
+        item = s["queue"][s["index"]]
+        board = chess.Board(item["fen"])
+        for uci in item["solution"][: s["step"]]:
+            board.push_uci(uci)
+        best = chess.Move.from_uci(item["solution"][s["step"]])
+        with store.LOCK:
+            s = editable(sid)
+            s["failed"] = True  # com dica, o problema volta para revisão
+            store.save_session(s)
+        name = coach.your(board.piece_type_at(best.from_square))
+        square = chess.square_name(best.from_square)
+        return {
+            "text": f"{coach.fig(board.san(best))} {coach.describe(board, best)}." if req.level >= 2
+            else f"Olhe para {name} em {square}.",
+            "from": square,
+            "uci": best.uci() if req.level >= 2 else None,
+        }
+    board = board_at(s)
+    if outcome_of(board) or (s["kind"] != "analysis" and side(board.turn) != s["color"]):
+        raise bad("Não é a sua vez.", 409)
+    return coach.hint(board, engine_mgr.analyze(board), req.level)
+
+
+@app.post("/api/sessions/{sid}/undo")
+def api_undo(sid: str) -> Dict[str, Any]:
+    """Volta ao último momento em que era a vez do usuário."""
+    with store.LOCK:
+        s = store.load_session(sid)
+        if s["kind"] not in ("play", "endgame", "analysis") or not s["moves"]:
+            raise bad("Não há lance para desfazer.")
+        if s["kind"] == "analysis":
+            s["moves"].pop()
+        else:
+            if not any(m["color"] == s["color"] for m in s["moves"]):
+                raise bad("Não há lance para desfazer.")
+            while s["moves"].pop()["color"] != s["color"]:
+                pass
+            s["takebacks"] = s.get("takebacks", 0) + 1
+            s["status"] = "active"
+            for key in ("outcome", "success", "finished_at", "summary"):
+                s.pop(key, None)
+        s["checkpoints"] = [c for c in s.get("checkpoints", []) if c["ply"] <= len(s["moves"])]
+        store.save_session(s)
+        return view(s)
+
+
+@app.post("/api/sessions/{sid}/resign")
+def api_resign(sid: str) -> Dict[str, Any]:
+    with store.LOCK:
+        s = editable(sid)
+        if s["kind"] not in ("play", "endgame"):
+            raise bad("Esta sessão não permite desistir.")
+        winner = "black" if s["color"] == "white" else "white"
+        finish(s, {"result": "1-0" if winner == "white" else "0-1", "winner": winner, "reason": "desistência"})
+        store.save_session(s)
+        return view(s)
+
+
+@app.post("/api/sessions/{sid}/review")
+def api_review(sid: str) -> Dict[str, Any]:
+    """Fecha a revisão depois que todos os lances foram avaliados."""
+    with store.LOCK:
+        s = store.load_session(sid)
+        if s["kind"] == "puzzles" or not s["moves"]:
+            raise bad("Não há lances para revisar.")
+        if any("feedback" not in m for m in s["moves"]):
+            raise bad("Ainda há lances sem avaliação.", 409)
+        s["summary"] = coach.summarize(s["moves"], s["color"])
+        added = collect_mistakes(s) if s["kind"] == "play" else 0
+        store.save_session(s)
+        return view(s, new_mistakes=added)
+
+
+# --- Checkpoints e variantes ---------------------------------------------------
+
+
+@app.post("/api/sessions/{sid}/checkpoints")
+def api_checkpoint(sid: str, req: CheckpointRequest) -> Dict[str, Any]:
+    with store.LOCK:
+        s = store.load_session(sid)
+        if s["kind"] == "puzzles" or not 0 <= req.ply <= len(s["moves"]):
+            raise bad("Não dá para marcar esta posição.")
+        points = [c for c in s.get("checkpoints", []) if c["ply"] != req.ply]
+        number = req.ply // 2 + 1
+        points.append({"ply": req.ply, "name": req.name.strip() or f"Lance {number}", "at": store.now()})
+        s["checkpoints"] = sorted(points, key=lambda c: c["ply"])
+        store.save_session(s)
+        return view(s)
+
+
+@app.delete("/api/sessions/{sid}/checkpoints/{ply}")
+def api_checkpoint_delete(sid: str, ply: int) -> Dict[str, Any]:
+    with store.LOCK:
+        s = store.load_session(sid)
+        s["checkpoints"] = [c for c in s.get("checkpoints", []) if c["ply"] != ply]
+        store.save_session(s)
+        return view(s)
+
+
+@app.post("/api/sessions/{sid}/branch")
+def api_branch(sid: str, req: BranchRequest) -> Dict[str, Any]:
+    """Abre uma variante a partir de um lance; a sessão original não muda."""
+    src = store.load_session(sid)
+    if src["kind"] == "puzzles" or not 0 <= req.ply <= len(src["moves"]):
+        raise bad("Lance inexistente.")
+    if req.kind not in ("play", "analysis"):
+        raise bad("Tipo de variante desconhecido.")
+    board = board_at(src, req.ply)
+    color = req.color or src.get("color") or side(board.turn)
+    if color not in ("white", "black"):
+        raise bad("Cor inválida.")
+    if outcome_of(board):
+        raise bad("A partida já terminou nesta posição.")
+    s: Dict[str, Any] = {
+        "id": store.new_id(),
+        "kind": req.kind,
+        "created_at": store.now(),
+        "status": "active",
+        "initial_fen": src["initial_fen"],
+        "moves": src["moves"][: req.ply],
+        "color": color if req.kind == "play" else None,
+        "coach": src.get("coach", True),
+        "title": f"Variante de {(src.get('parent') or {}).get('title') or src['title']}",
+        "parent": {"id": sid, "ply": req.ply, "title": (src.get("parent") or {}).get("title") or src["title"]},
+    }
+    if req.kind == "play":
+        s["bot"] = req.bot or src.get("bot") or 3
+        if s["bot"] not in BOT_BY_ID:
+            raise bad("Adversário desconhecido.")
+    if req.move:
+        replay(s, [req.move], board)
+        finish_if_over(s, board)
+    store.save_session(s)
+    return view(s)
+
+
+@app.post("/api/explain")
+def api_explain(req: ExplainRequest) -> Dict[str, Any]:
+    """Vantagens, problemas, ameaça e plano na posição, do ponto de vista de `color`."""
+    board = parse_fen(req.fen)
+    color = req.color != "black"
+    threat = None
+    if board.turn == color and not board.is_check() and not board.is_game_over():
+        passed = board.copy(stack=False)
+        passed.push(chess.Move.null())
+        if passed.is_valid():
+            threat = engine_mgr.analyze(chess.Board(passed.fen()), time_limit=0.2, multipv=1)
+    return coach.explain_position(board, engine_mgr.analyze(board), threat, color)
+
+
+# --- Problemas -----------------------------------------------------------------
+
+
+def collect_mistakes(s: Dict[str, Any]) -> int:
+    """Transforma os erros do usuário em problemas para revisão espaçada."""
+    training = store.load_training()
+    known = {p["fen"] for p in training["mine"]}
+    fen = s["initial_fen"]
+    added = 0
+    for i, m in enumerate(s["moves"]):
+        fb = m["feedback"]
+        if m["color"] == s["color"] and fb["code"] in ("mistake", "blunder") and fen not in known:
+            training["mine"].append(
+                {
+                    "id": f"m-{s['id']}-{i + 1}",
+                    "fen": fen,
+                    "solution": [fb["best_uci"]],
+                    "theme": "mine",
+                    "level": 0,
+                    "game": s["id"],
+                    "played": m["san"],
+                }
+            )
+            known.add(fen)
+            added += 1
+        fen = m["fen"]
+    if added:
+        store.save_training(training)
+    return added
+
+
+def is_due(training: Dict[str, Any], pid: str) -> bool:
+    p = training["progress"].get(pid)
+    return p is None or p["due"] <= date.today().isoformat()
+
+
+def build_queue(s: Dict[str, Any], req: CreateRequest) -> None:
+    training = store.load_training()
+    seen = training["progress"]
+    count = max(1, min(30, req.count))
+    mine = [p for p in training["mine"] if not req.game or p["game"] == req.game]
+    if req.game is None:
+        mine = [p for p in mine if is_due(training, p["id"])]
+    if req.source == "mine":
+        queue = mine[:count]
+        if not queue:
+            raise bad("Nenhum erro seu para rever agora.", 404)
+        title = "Meus erros"
+    else:
+        level = req.level or 2
+        pack = [p for p in PACK.values() if p["level"] == level]
+        due = [p for p in pack if p["id"] in seen and is_due(training, p["id"])]
+        new = [p for p in pack if p["id"] not in seen]
+        random.shuffle(new)
+        # Até um terço da sessão vem dos seus próprios erros; o resto, do nível escolhido.
+        queue = (mine[: count // 3] + due + new)[:count]
+        if len(queue) < count:
+            taken = {p["id"] for p in queue}
+            rest = sorted(
+                (p for p in pack if p["id"] not in taken), key=lambda p: seen.get(p["id"], {}).get("due", "")
+            )
+            queue += rest[: count - len(queue)]
+        if not queue:
+            raise bad("Não há problemas neste nível.", 404)
+        title = f"Problemas, nível {level}"
+    s.update(
+        title=title,
+        color=None,
+        queue=[dict(p) for p in queue],
+        index=0,
+        step=0,
+        failed=False,
+        solved_current=False,
+        results=[],
+        initial_fen=queue[0]["fen"],
+    )
+
+
+THEMES = {
+    "mate1": "Xeque-mate em 1",
+    "mate2": "Xeque-mate em 2",
+    "mate3": "Xeque-mate em 3",
+    "material": "Ganhe material",
+    "combo": "Combinação",
+    "mine": "Corrija seu erro",
+}
+
+
+def puzzle_board(s: Dict[str, Any]) -> chess.Board:
+    item = s["queue"][s["index"]]
+    board = chess.Board(item["fen"])
+    for uci in item["solution"][: s["step"]]:
+        board.push_uci(uci)
+    return board
+
+
+def puzzle_view(s: Dict[str, Any]) -> Dict[str, Any]:
+    item = s["queue"][s["index"]]
+    board = puzzle_board(s)
+    last = board.peek().uci() if board.move_stack else None
+    return {
+        "total": len(s["queue"]),
+        "puzzle": {
+            "id": item["id"],
+            "theme": THEMES[item["theme"]],
+            "played": coach.fig(item["played"]) if item.get("played") else None,
+            "color": side(chess.Board(item["fen"]).turn),
+            "last": last,
+        },
+        "position": position(board),
+    }
+
+
+def record_result(s: Dict[str, Any], ok: bool) -> None:
+    pid = s["queue"][s["index"]]["id"]
+    s["results"].append({"id": pid, "ok": ok, "at": store.now()})
+    training = store.load_training()
+    p = training["progress"].get(pid, {"streak": 0, "tries": 0})
+    p["tries"] += 1
+    p["streak"] = p["streak"] + 1 if ok else 0
+    days = REVIEW_DAYS[min(p["streak"], len(REVIEW_DAYS)) - 1] if ok else 0
+    p["due"] = (date.today() + timedelta(days=days)).isoformat()
+    training["progress"][pid] = p
+    store.save_training(training)
+
+
+@app.post("/api/sessions/{sid}/solve")
+def api_solve(sid: str, req: MoveRequest) -> Dict[str, Any]:
+    s = editable(sid)
+    if s["kind"] != "puzzles" or s["solved_current"] or req.ply != s["step"]:
+        raise bad("A posição mudou. Recarregue a sessão.", 409)
+    item = s["queue"][s["index"]]
+    board = puzzle_board(s)
+    try:
+        move = chess.Move.from_uci(req.uci)
+    except ValueError:
+        raise bad("Lance inválido.")
+    if move not in board.legal_moves:
+        raise bad("Lance ilegal nesta posição.")
+    after = board.copy()
+    after.push(move)
+    expected = move.uci() == item["solution"][s["step"]]
+    alternative = False
+    text = None
+    if not expected:
+        alternative = after.is_checkmate()
+        if not alternative:
+            before_a, after_a = engine_mgr.analyze(board), engine_mgr.analyze(after)
+            fb = coach.judge(board, move, before_a, after_a)
+            if item["theme"] == "mine" and fb["loss"] < 3 and fb["code"] not in coach.BAD:
+                alternative = True
+            elif after_a["game_over"]:
+                text = "Esse lance empata a partida."
+            else:
+                answer = coach.fig(after_a["lines"][0]["pv_san"][0])
+                text = f"{coach.fig(board.san(move))} não resolve. O adversário responde {answer}."
+    with store.LOCK:
+        fresh = editable(sid)
+        if (fresh["index"], fresh["step"], fresh["solved_current"]) != (s["index"], s["step"], s["solved_current"]):
+            raise bad("A posição mudou. Recarregue a sessão.", 409)
+        s = fresh
+        if not expected and not alternative:
+            s["failed"] = True
+            store.save_session(s)
+            return view(s, correct=False, text=text)
+        frames = [{"uci": move.uci(), "fen": after.fen()}]
+        if alternative:
+            done = True
+        else:
+            s["step"] += 1
+            done = s["step"] >= len(item["solution"])
+            if not done:
+                after.push_uci(item["solution"][s["step"]])
+                frames.append({"uci": item["solution"][s["step"]], "fen": after.fen()})
+                s["step"] += 1
+        if done:
+            s["solved_current"] = True
+            record_result(s, not s["failed"])
+        store.save_session(s)
+        out = view(s, correct=True, frames=frames)
+        if done:
+            out["text"] = f"{coach.fig(board.san(move))} {coach.describe(board, move)}."
+            out["position"] = {**position(after), "legal": {}}
+            out["puzzle"]["last"] = move.uci()
+        return out
+
+
+@app.post("/api/sessions/{sid}/reveal")
+def api_reveal(sid: str) -> Dict[str, Any]:
+    """Mostra a solução; conta como não resolvido."""
+    with store.LOCK:
+        s = editable(sid)
+        if s["kind"] != "puzzles" or s["solved_current"]:
+            raise bad("Não há solução para mostrar.", 409)
+        item = s["queue"][s["index"]]
+        board = puzzle_board(s)
+        frames, sans = [], []
+        for uci in item["solution"][s["step"] :]:
+            sans.append(coach.fig(board.san(chess.Move.from_uci(uci))))
+            board.push_uci(uci)
+            frames.append({"uci": uci, "fen": board.fen()})
+        s["step"] = len(item["solution"])
+        s["failed"] = s["solved_current"] = True
+        record_result(s, False)
+        store.save_session(s)
+        out = view(s, frames=frames, text=" ".join(sans))
+        out["position"]["legal"] = {}
+        return out
+
+
+@app.post("/api/sessions/{sid}/next")
+def api_next(sid: str) -> Dict[str, Any]:
+    with store.LOCK:
+        s = editable(sid)
+        if s["kind"] != "puzzles" or not s["solved_current"]:
+            raise bad("Resolva o problema atual primeiro.", 409)
+        if s["index"] + 1 >= len(s["queue"]):
+            s["status"] = "finished"
+            s["finished_at"] = store.now()
+        else:
+            s.update(index=s["index"] + 1, step=0, failed=False, solved_current=False)
+        store.save_session(s)
+        return view(s)
+
+
+# --- Análise livre e arquivos --------------------------------------------------
+
+
+@app.post("/api/analyze")
+def api_analyze(req: AnalyzeRequest) -> Dict[str, Any]:
+    board = parse_fen(req.fen)
+    analysis = engine_mgr.analyze(board, depth=22, time_limit=max(0.1, min(5.0, req.time_limit)))
+    return {
+        "analysis": analysis,
+        "book": polyglot_mgr.lookup(board, 5),
+        "position": position(board),
+    }
+
+
+@app.get("/api/live")
+def api_live() -> JSONResponse:
+    if not LIVE_STATE_PATH.exists():
+        return JSONResponse({"exists": False, "message": "Nenhuma partida registrada ainda."})
+    return JSONResponse(json.loads(LIVE_STATE_PATH.read_text(encoding="utf-8")))
+
+
+@app.get("/pieces/{code}.svg")
+def api_piece(code: str) -> Response:
+    if len(code) != 2 or code[0] not in "wb" or code[1] not in "KQRBNP":
+        raise bad("Peça desconhecida.", 404)
+    symbol = code[1] if code[0] == "w" else code[1].lower()
+    svg = chess.svg.piece(chess.Piece.from_symbol(symbol))
+    return Response(svg, media_type="image/svg+xml", headers={"Cache-Control": "max-age=604800"})
+
+
+@app.get("/")
+def index() -> FileResponse:
+    return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
+
+
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
