@@ -262,16 +262,16 @@ async function progressPage() {
 function spark(values, name) {
   if (values.length < 2) return "";
   const lo = Math.min(...values), span = Math.max(40, Math.max(...values) - lo);
-  return h`<svg viewBox="0 0 100 30" preserveAspectRatio="none" role="img" aria-label="${name}: de ${values[0]} a ${values.at(-1)}, entre ${lo} e ${Math.max(...values)}"><polyline points="${values.map((v, i) => `${i / (values.length - 1) * 100},${28 - (v - lo) / span * 26}`).join(" ")}" fill="none" stroke="#81b64c" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>`;
+  return h`<svg viewBox="0 0 100 30" preserveAspectRatio="none" role="img" aria-label="${name}: de ${values[0]} a ${values.at(-1)}, entre ${lo} e ${Math.max(...values)}"><polyline points="${values.map((v, i) => `${i / (values.length - 1) * 100},${28 - (v - lo) / span * 26}`).join(" ")}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>`;
 }
 
 function trendChart(el, rows, RES) {
   const lo = Math.min(60, Math.floor(Math.min(...rows.map(r => r.accuracy)) / 20) * 20), y = v => (100 - v) / (100 - lo) * 100, x = i => i / (rows.length - 1) * 100;
   const ticks = []; for (let v = lo; v <= 100; v += 20) ticks.push(v);
   put(el, h`<div class="trend">${ticks.map(v => h`<span class="y" style="top:${y(v) * 1.9}px">${v}%</span>`)}<div class="plot"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Precisão nas últimas ${rows.length} partidas; valores na tabela abaixo">
-    ${ticks.map(v => h`<line x1="0" x2="100" y1="${y(v)}" y2="${y(v)}" stroke="#45413d" vector-effect="non-scaling-stroke"/>`)}
-    <polyline points="${rows.map((r, i) => `${x(i)},${y(r.accuracy)}`).join(" ")}" fill="none" stroke="#81b64c" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
-    <line class="cur" y1="0" y2="100" stroke="#b5b0aa" vector-effect="non-scaling-stroke" visibility="hidden"/></svg><i class="pt"></i><div class="tip" hidden></div></div></div><p class="muted small">Da partida mais antiga à mais recente. Clique num ponto para abrir a partida.</p>`);
+    ${ticks.map(v => h`<line x1="0" x2="100" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" vector-effect="non-scaling-stroke"/>`)}
+    <polyline points="${rows.map((r, i) => `${x(i)},${y(r.accuracy)}`).join(" ")}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+    <line class="cur" y1="0" y2="100" stroke="var(--muted)" vector-effect="non-scaling-stroke" visibility="hidden"/></svg><i class="pt"></i><div class="tip" hidden></div></div></div><p class="muted small">Da partida mais antiga à mais recente. Clique num ponto para abrir a partida.</p>`);
   const svg = $("svg", el), pt = $(".pt", el), tip = $(".tip", el), cur = $(".cur", el), end = rows.length - 1;
   const dot = i => { pt.style.left = x(i) + "%"; pt.style.top = y(rows[i].accuracy) + "%"; };
   const idx = e => { const b = svg.getBoundingClientRect(); return Math.max(0, Math.min(end, Math.round((e.clientX - b.left) / b.width * end))); };
@@ -613,8 +613,8 @@ class Screen {
     let arrows = [...this.arrows];
     const showCoach = m?.feedback && (s.coach || s.summary);
     if (showCoach && BAD.includes(m.feedback.code) && !this.hint && (s.kind === "analysis" || s.status !== "active" || !this.atEnd))
-      arrows.push({ uci: m.feedback.best_uci, color: "#81b64c" });
-    if (s.kind === "opening" && s.next && this.atEnd && turn === s.color && !this.busy) arrows = [{ uci: s.next, color: "#81b64c" }];
+      arrows.push({ uci: m.feedback.best_uci, color: "#4cc3a0" });
+    if (s.kind === "opening" && s.next && this.atEnd && turn === s.color && !this.busy) arrows = [{ uci: s.next, color: "#4cc3a0" }];
     if (s.kind === "analysis" && this.info?.analysis.best_move && !arrows.length) arrows.push({ uci: this.info.analysis.best_move, color: "#4aa3df" });
     const check = this.atEnd && !puzzle || puzzle ? s.position.check : m && /[+#]/.test(m.san) ? Object.entries(parseFen(fen)).find(([, c]) => c === (turn === "white" ? "wK" : "bK"))[0] : null;
     this.board.set({
@@ -749,9 +749,9 @@ class Screen {
     const x = i => p.length > 1 ? (i / (p.length - 1)) * 100 : 50, pts = p.map((v, i) => `${x(i).toFixed(2)},${(100 - v).toFixed(2)}`).join(" ");
     const at = this.ply ? x(this.ply - 1) : 0;
     return h`<div class="graph"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Chance de vitória lance a lance; os valores estão na lista de lances">
-      <line x1="0" x2="100" y1="50" y2="50" stroke="#b5b0aa" stroke-width="1.5" stroke-dasharray="6 4" vector-effect="non-scaling-stroke"/>
-      <polygon points="0,100 ${pts} 100,100" fill="#81b64c" opacity=".12"/><polyline points="${pts}" fill="none" stroke="#81b64c" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
-      <line class="cur" x1="${at}" x2="${at}" y1="0" y2="100" stroke="#f1efec" stroke-width="1" vector-effect="non-scaling-stroke"/></svg><div class="tip" hidden></div></div>`;
+      <line x1="0" x2="100" y1="50" y2="50" stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="6 4" vector-effect="non-scaling-stroke"/>
+      <polygon points="0,100 ${pts} 100,100" fill="var(--accent)" opacity=".12"/><polyline points="${pts}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+      <line class="cur" x1="${at}" x2="${at}" y1="0" y2="100" stroke="var(--text)" stroke-width="1" vector-effect="non-scaling-stroke"/></svg><div class="tip" hidden></div></div>`;
   }
 
   bindGraph() {

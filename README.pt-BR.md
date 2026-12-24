@@ -1,0 +1,143 @@
+# Chess Coach
+
+[English](README.md) | **Português**
+
+Treinador de xadrez que roda no seu computador, do iniciante ao avançado. Você joga, entende seus erros e treina em cima deles. Depois de instalado, funciona sem internet, e suas partidas ficam só na sua máquina.
+
+![Uma partida com o treinador explicando um erro](docs/images/coach.png)
+
+## Por que foi feito
+
+O Chess Coach começou como um projeto pessoal, feito para ajudar o autor a treinar xadrez durante as férias. A ideia é ter um só lugar que feche o ciclo inteiro: jogar, ver o que deu errado e por quê, e depois treinar exatamente aquilo. Ele é gratuito e de código aberto para que qualquer pessoa possa baixar e fazer o mesmo.
+
+## Instalar
+
+1. Tenha o [Python](https://www.python.org/downloads/) 3.9 ou mais novo. No Windows, se ele faltar, o `ChessCoach.bat` oferece a instalação.
+2. Baixe este projeto em **Code > Download ZIP** e extraia a pasta (ou use `git clone`).
+3. Abra:
+   - **Windows:** dois cliques em `ChessCoach.bat`
+   - **Linux e macOS:** `sh chess-coach.sh`
+
+Na primeira vez ele baixa as dependências e o [Stockfish 19](https://stockfishchess.org/) oficial, o que pode levar alguns minutos. Depois abre direto no navegador. Para encerrar, feche a janela do terminal.
+
+As dependências ficam em `.chess-coach`, na sua pasta de usuário, e não dentro do projeto. Assim você pode copiar ou sincronizar a pasta do projeto entre computadores: cada um prepara o próprio ambiente na primeira vez e o recria se algo quebrar.
+
+## Tutorial
+
+### 1. Escolha seu nível
+
+Na primeira vez, escolha entre Iniciante, Casual, Intermediário e Avançado. A tela **Início** passa a sugerir um treino diário: problemas, uma abertura e uma partida.
+
+![Tela inicial](docs/images/home.png)
+
+### 2. Jogue uma partida
+
+Abra **Jogar** e escolha o modo, o adversário, a cor e o ritmo.
+
+- **Treinador:** comentários sobre seus lances, dicas em dois passos e voltar jogadas. Não vale rating.
+- **Versus:** sem ajuda até o fim. Vale rating.
+
+São dez adversários, de 400 de rating até o Stockfish com força máxima.
+
+![Escolha do modo e do adversário](docs/images/play.png)
+
+Durante a partida com o treinador:
+
+| Botão | O que faz |
+| --- | --- |
+| **Dica** | Dá uma pista. Aperte de novo para uma mais direta |
+| **Explicar** | Explica a posição: vantagens, problemas, ameaças e plano |
+| **Voltar lance** | Desfaz sua jogada |
+| **Checkpoint** | Marca o momento para você voltar e tentar outra continuação |
+| **Mostrar barra** | Mostra a barra de avaliação em tempo real |
+| **Tentar de novo** | Refaz o lance que o treinador acabou de criticar |
+
+### 3. Revise
+
+No fim, clique em **Revisar partida**. Você vê sua precisão, o gráfico da partida e os momentos decisivos. **Próximo erro** percorre suas falhas, e **Jogar daqui** retoma a partida de qualquer posição. Seus erros viram problemas.
+
+![Revisão da partida](docs/images/review.png)
+
+### 4. Treine com problemas
+
+**Problemas** mistura táticas conferidas pelo Stockfish com posições das suas próprias partidas, que voltam de tempos em tempos com revisão espaçada. Se você erra, o tabuleiro mostra a resposta do adversário e deixa tentar de novo. Há também o treino contra o relógio: 3 ou 5 minutos, e três erros encerram.
+
+![Um problema criado a partir de um erro seu](docs/images/puzzle.png)
+
+### 5. Aprenda aberturas e finais
+
+Em **Aberturas**, *Aprender* mostra cada lance e *Praticar* pede que você se lembre. **Finais** traz oito finais essenciais para jogar contra o motor.
+
+![Aberturas](docs/images/openings.png)
+
+### 6. Acompanhe seu progresso
+
+**Progresso** mostra a evolução da precisão, o desempenho por fase, os erros mais comuns, os pontos fortes, o que melhorar e um diário de treino.
+
+![Tela de progresso](docs/images/progress.png)
+
+### E mais
+
+- **Análise:** tabuleiro livre com o motor. Aceita PGN e FEN.
+- **Histórico:** todas as partidas salvas, para continuar ou revisar.
+- **Chess960:** jogue a partir de uma posição inicial sorteada.
+
+*As fotos usam partidas de demonstração.*
+
+## Jogar com um amigo
+
+1. Em **Jogar > Convidar amigo**, escolha a cor e crie o convite.
+2. Envie o link. Os dois precisam estar na mesma rede.
+3. Se o firewall do Windows perguntar, permita o acesso em **redes privadas**.
+
+Se o link não abrir no outro aparelho, confira se a rede não é de visitantes, porque muitas bloqueiam a conversa entre aparelhos. A partida fica no computador de quem convidou, que precisa continuar com o programa aberto. Durante o jogo não há dicas nem voltar lance. Depois, dá para revisar com o treinador.
+
+O acesso pela rede só existe enquanto a sala está aberta e mostra apenas a partida. A conexão não é criptografada, então use em redes em que você confia. Para escolher outro endereço, defina a variável `CHESS_COACH_LAN`.
+
+## Seus dados
+
+Tudo fica na pasta `games/`. Para fazer backup ou trocar de computador, copie essa pasta. Para guardar em outro lugar, defina a variável `CHESS_COACH_DATA`.
+
+## Sobre rating e precisão
+
+A precisão e a classificação dos lances são estimativas próprias, baseadas na avaliação do Stockfish. Elas não equivalem às notas de outros sites. O rating usa o sistema Glicko, um por modalidade, é uma estimativa deste programa e não equivale ao de sites ou da FIDE. Os adversários de 1500 em diante usam o Elo limitado do Stockfish; os mais fracos foram medidos em partidas curtas contra ele, com margem de cerca de 100 a 200 pontos (`scripts/measure_bots.py`).
+
+## Livros de abertura (opcional)
+
+O programa funciona sem eles. Com um livro no formato Polyglot (`.bin`), os adversários variam mais as aberturas e a análise mostra os lances mais jogados.
+
+1. Consiga um livro `.bin`. Vários motores de xadrez distribuem o seu, como `rodent.bin`, `komodo.bin` ou `gm2001.bin`. Confira a licença de cada um.
+2. Crie a pasta `books/polyglot/` dentro do projeto e coloque o arquivo nela.
+3. Abra o Chess Coach de novo. Se houver mais de um, ele usa `komodo.bin`, depois `rodent.bin`, depois `gm2001.bin`; na falta desses, o primeiro em ordem alfabética.
+
+Esses arquivos não acompanham o projeto porque a licença deles não foi confirmada.
+
+## Desenvolvimento
+
+Use o Python do ambiente criado na primeira abertura: `~/.chess-coach/venv/bin/python` ou, no Windows, `%USERPROFILE%\.chess-coach\venv\Scripts\python.exe`.
+
+```
+python -m unittest                      # testes, usam o Stockfish instalado
+python scripts/generate_puzzles.py      # recria o pacote de problemas
+python app/coach_cli.py live            # posição atual no terminal
+python app/coach_cli.py fen "<FEN>"     # analisa uma posição
+```
+
+| Caminho | Conteúdo |
+| --- | --- |
+| `app/server.py` | API e sessões |
+| `app/coach.py` | classificação e explicação dos lances |
+| `app/progress.py` | estatísticas e diário |
+| `app/lan.py` | partidas na rede local |
+| `app/rating.py` | rating por modalidade |
+| `app/engine.py` | Stockfish e adversários |
+| `app/content.py` | adversários, aberturas e finais |
+| `app/static/` | interface, sem etapa de build |
+
+## Créditos
+
+- [Stockfish](https://stockfishchess.org/) (GPL-3.0), baixado do projeto oficial
+- [python-chess](https://github.com/niklasf/python-chess) (GPL-3.0) e as peças de Colin M.L. Burnett incluídas nele
+- [chess-openings](https://github.com/lichess-org/chess-openings) do Lichess (CC0)
+
+Licença: [GPL-3.0](LICENSE).

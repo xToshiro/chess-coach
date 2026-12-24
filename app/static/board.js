@@ -122,7 +122,7 @@ export class Board {
         const box = document.createElement("div"), c = document.createElement("span");
         box.className = "sq"; box.style.left = x * 12.5 + "%"; box.style.top = y * 12.5 + "%";
         c.className = "coord"; c.textContent = text;
-        c.style.cssText = css + ";color:" + ((x + y) % 2 ? "var(--light)" : "#5b7a3d");
+        c.style.cssText = css + ";color:" + ((x + y) % 2 ? "var(--light)" : "#5f5590");
         box.append(c); this.marks.append(box);
       }
     }
