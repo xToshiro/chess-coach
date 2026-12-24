@@ -26,7 +26,8 @@ def find_stockfish() -> Path:
         p for p in ENGINE_DIR.rglob("stockfish*") if p.is_file() and p.suffix == suffix and os.access(p, os.X_OK)
     )
     if found:
-        return found[0]
+        # O arquivo baixado por iniciar.py tem prioridade sobre cópias antigas.
+        return next((p for p in found if p.name == f"stockfish{suffix}"), found[0])
     on_path = shutil.which("stockfish")
     if on_path:
         return Path(on_path)

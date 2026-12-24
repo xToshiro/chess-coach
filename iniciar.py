@@ -1,6 +1,6 @@
 """Instala o que faltar e abre o Chess Coach no navegador.
 
-Na primeira vez cria um ambiente Python isolado em .venv e baixa o Stockfish oficial.
+Na primeira vez cria um ambiente Python isolado em ~/.chess-coach e baixa o Stockfish oficial.
 Nas seguintes, só abre o programa. Uso: python iniciar.py [--sem-navegador]
 """
 import hashlib
@@ -8,18 +8,22 @@ import io
 import os
 import platform
 import socket
+import ssl
 import subprocess
 import sys
 import tarfile
 import threading
 import time
+import urllib.error
 import urllib.request
 import webbrowser
 import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-VENV = ROOT / ".venv"
+# Fora do projeto: o ambiente só serve para a máquina que o criou, e a pasta do projeto
+# pode ser copiada ou sincronizada (OneDrive, Dropbox) com outras.
+VENV = Path.home() / ".chess-coach" / "venv"
 ENGINE = ROOT / "engine" / "stockfish"
 REQUIREMENTS = ROOT / "requirements.txt"
 RELEASE = "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/"
@@ -53,14 +57,30 @@ def venv_python():
     return VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
+def python_works(code):
+    try:
+        return subprocess.run(
+            [str(venv_python()), "-c", code], cwd=str(ROOT),
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120,
+        ).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def install_packages():
     stamp = VENV / "instalado.txt"
     wanted = REQUIREMENTS.read_text(encoding="utf-8")
-    if venv_python().exists() and stamp.exists() and stamp.read_text(encoding="utf-8") == wanted:
+    # Testa de verdade: o ambiente quebra se o Python que o criou for removido ou atualizado.
+    if (stamp.exists() and stamp.read_text(encoding="utf-8") == wanted
+            and python_works("import chess, fastapi, pydantic, uvicorn")):
         return
     print("Preparando o ambiente (só na primeira vez)...", flush=True)
-    if not venv_python().exists():
-        subprocess.run([sys.executable, "-m", "venv", str(VENV)], check=True)
+    try:
+        subprocess.run([sys.executable, "-m", "venv", "--clear", str(VENV)], check=True)
+    except subprocess.CalledProcessError:
+        hint = ("\nNo Debian e no Ubuntu, instale o que falta com: sudo apt install python3-venv"
+                if platform.system() == "Linux" else "")
+        sys.exit(f"Não foi possível criar o ambiente Python em {VENV}.{hint}")
     subprocess.run(
         [str(venv_python()), "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
          "-r", str(REQUIREMENTS)],
@@ -70,10 +90,24 @@ def install_packages():
 
 
 def engine_ready():
-    code = "from app.engine import find_stockfish; find_stockfish()"
-    return subprocess.run(
-        [str(venv_python()), "-c", code], cwd=str(ROOT), stderr=subprocess.DEVNULL
-    ).returncode == 0
+    # Abre o motor: um executável de outro sistema ou processador existe, mas não roda.
+    return python_works(
+        "from app.engine import EngineManager; m = EngineManager(); m._running(); m.close()"
+    )
+
+
+def open_url(url):
+    try:
+        return urllib.request.urlopen(url, timeout=60)
+    except urllib.error.URLError as exc:
+        if not isinstance(exc.reason, ssl.SSLError):
+            raise
+    # O Python do python.org no macOS vem sem certificados; usa os que acompanham o pip.
+    cafile = subprocess.run(
+        [str(venv_python()), "-c", "from pip._vendor import certifi; print(certifi.where())"],
+        check=True, stdout=subprocess.PIPE, universal_newlines=True,
+    ).stdout.strip()
+    return urllib.request.urlopen(url, timeout=60, context=ssl.create_default_context(cafile=cafile))
 
 
 def is_engine(name):
@@ -88,7 +122,7 @@ def download_engine():
         sys.exit("Instale o Stockfish pelo seu sistema (ou defina STOCKFISH_PATH) e rode de novo.")
     name, digest = build
     data = bytearray()
-    with urllib.request.urlopen(RELEASE + name, timeout=60) as res:
+    with open_url(RELEASE + name) as res:
         total = int(res.headers.get("Content-Length") or 0)
         while True:
             chunk = res.read(1 << 20)
@@ -151,6 +185,9 @@ def main():
         install_packages()
         if not engine_ready():
             download_engine()
+            if not engine_ready():
+                sys.exit("O Stockfish não abriu nesta máquina. Instale-o pelo seu sistema e defina "
+                         "STOCKFISH_PATH com o caminho do executável.")
     except (subprocess.CalledProcessError, OSError) as exc:
         sys.exit(f"A instalação parou: {exc}\nConfira a internet e rode de novo.")
 
