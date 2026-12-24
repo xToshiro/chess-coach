@@ -90,7 +90,7 @@ def user_from_cookie(headers: Dict[bytes, bytes]) -> Optional[str]:
     return store.pick_user(cookie_parser(headers.get(b"cookie", b"").decode("latin-1")).get(USER_COOKIE))
 
 
-app = FastAPI(title="Chess Coach", version="2.1.0", lifespan=lifespan)
+app = FastAPI(title="Chess Coach", version="2.2.0", lifespan=lifespan)
 app.add_middleware(UserContext, pick=user_from_cookie)
 # Só aceita acesso desta máquina, mesmo se outro site tentar apontar para cá.
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
@@ -435,6 +435,7 @@ class CreateRequest(BaseModel):
     count: int = 5
     level: Optional[int] = None
     source: str = "mix"  # mix, mine ou missed (os perdidos na sessão `game` contra o relógio)
+    theme: Optional[str] = None  # tipo de problema, de PUZZLE_TYPES
     rush: Optional[int] = None  # segundos, para resolver problemas contra o relógio
     time: str = "none"
     chess960: bool = False
@@ -725,6 +726,7 @@ def api_home() -> Dict[str, Any]:
         "openings": [
             {**o, "drills": drilled.get(o["id"], 0), "mastered": o["id"] in mastered} for o in OPENINGS
         ],
+        "puzzle_types": puzzle_menu(),
         "endgames": [
             {**e, "done": any(s["kind"] == "endgame" and s["ref"] == e["id"] and s.get("success") for s in sessions)}
             for e in ENDGAMES
@@ -1257,13 +1259,17 @@ def build_queue(s: Dict[str, Any], req: CreateRequest) -> None:
             raise bad("Nenhum erro seu para rever agora.", 404)
         title = "Meus erros"
     else:
-        level = req.level or 2
-        pack = [p for p in PACK.values() if p["level"] == level]
+        if req.theme and req.theme not in PUZZLE_TYPES:
+            raise bad("Tipo de problema desconhecido.")
+        level = (None if req.theme else 2) if req.level is None else req.level or None  # 0 = todos
+        pack = [p for p in PACK.values() if level in (None, p["level"]) and (not req.theme or req.theme in puzzle_types(p))]
         due = [p for p in pack if p["id"] in seen and is_due(training, p["id"])]
         new = [p for p in pack if p["id"] not in seen]
         random.shuffle(new)
         # Até um terço da sessão vem dos seus próprios erros; o resto, do nível escolhido.
-        queue = (mine[: count // 3] + due + new)[:count]
+        # Quem escolheu um tipo recebe só esse tipo.
+        queue = ([] if req.theme else mine[: count // 3]) + due + new
+        queue = queue[:count]
         if len(queue) < count:
             taken = {p["id"] for p in queue}
             rest = sorted(
@@ -1271,12 +1277,15 @@ def build_queue(s: Dict[str, Any], req: CreateRequest) -> None:
             )
             queue += rest[: count - len(queue)]
         if not queue:
-            raise bad("Não há problemas neste nível.", 404)
-        title = f"Problemas, nível {level}"
+            raise bad("Não há problemas deste tipo neste nível.", 404)
+        title = PUZZLE_TYPES[req.theme][0] if req.theme else "Problemas"
+        title += f", nível {level}" if level else ""
     s.update(
         title=title,
         color=None,
         queue=[dict(p) for p in queue],
+        theme=req.theme if req.source == "mix" else None,
+        level=req.level,
         index=0,
         step=0,
         failed=False,
@@ -1382,9 +1391,45 @@ THEMES = {
     "mate2": "Xeque-mate em 2",
     "mate3": "Xeque-mate em 3",
     "material": "Ganhe material",
+    "mate4": "Xeque-mate em 4",
+    "mate5": "Xeque-mate em 5",
     "combo": "Combinação",
+    "defense": "Salve a posição",
     "mine": "Corrija seu erro",
 }
+
+# Tipos que dá para escolher: nome e o que treina, na ordem da tela.
+PUZZLE_TYPES = {
+    "mate": ("Xeque-mate", "Termine a partida, em um lance ou mais."),
+    "material": ("Ganhar material", "Encontre a peça que dá para ganhar."),
+    "sacrifice": ("Sacrifício", "Entregue material para ganhar mais ou dar mate."),
+    "long": ("Cálculo longo", "Quatro lances seus ou mais. Veja a linha inteira antes de jogar."),
+    "fork": ("Garfo", "Uma peça ataca duas de uma vez."),
+    "pin": ("Cravada", "A peça não pode sair, porque exporia o rei."),
+    "skewer": ("Espeto", "A peça valiosa foge e a de trás cai."),
+    "discovered": ("Ataque descoberto", "Uma peça sai da frente e abre o ataque de outra."),
+    "quiet": ("Lance silencioso", "A chave não é um xeque nem uma captura."),
+    "defense": ("Defesa", "Você está em apuros: ache o único lance que salva."),
+    "trapped": ("Rei preso", "Mate do corredor ou sufocado: as próprias peças fecham a fuga."),
+    "promotion": ("Promoção", "Leve o peão até o fim."),
+    "endgame": ("Táticas de final", "Poucas peças no tabuleiro."),
+}
+
+
+def puzzle_types(p: Dict[str, Any]) -> set:
+    main = {"mate": p["theme"][4:].isdigit(), "material": p["theme"] in ("material", "combo"),
+            "defense": p["theme"] == "defense", "trapped": bool({"backrank", "smothered"} & set(p.get("tags", [])))}
+    return {t for t, ok in main.items() if ok} | set(p.get("tags", []))
+
+
+def puzzle_menu() -> List[Dict[str, Any]]:
+    """Os tipos que têm problemas e quantos há em cada nível."""
+    menu = []
+    for pid, (name, about) in PUZZLE_TYPES.items():
+        levels = [p["level"] for p in PACK.values() if pid in puzzle_types(p)]
+        if levels:
+            menu.append({"id": pid, "name": name, "about": about, "levels": {n: levels.count(n) for n in (1, 2, 3, 4)}})
+    return menu
 
 
 def puzzle_board(s: Dict[str, Any]) -> chess.Board:
@@ -1404,6 +1449,8 @@ def puzzle_view(s: Dict[str, Any]) -> Dict[str, Any]:
         "puzzle": {
             "id": item["id"],
             "theme": THEMES[item["theme"]],
+            "types": [v[0] for t, v in PUZZLE_TYPES.items() if t not in ("mate", "material") and t in puzzle_types(item)] if s["solved_current"] else [],
+            "moves": (len(item["solution"]) + 1) // 2,
             "played": coach.fig(item["played"], chess.Board(item["fen"]).turn) if item.get("played") else None,
             "color": side(chess.Board(item["fen"]).turn),
             "last": last,

@@ -82,6 +82,8 @@ When the game ends, press **Revisar partida** (Review game). You get your accura
 
 **Problemas** (Puzzles) mixes tactics checked by Stockfish with positions from your own games, and brings them back over time with spaced repetition. If you miss, the board shows the opponent's reply and lets you try again. There is also a race against the clock: 3 or 5 minutes, three mistakes and it is over.
 
+Pick what to train: checkmates, winning material, **sacrifices**, **long calculation** (four moves or more), forks, pins, skewers, discovered attacks, quiet moves, defence, trapped-king mates (back-rank and smothered), promotion or endgame tactics. **Variado** mixes them all.
+
 ![A puzzle made from one of your own mistakes](docs/images/puzzle.png)
 
 ### 5. Learn openings and endgames
@@ -144,7 +146,7 @@ Use the Python from the environment created on the first run: `~/.chess-coach/ve
 
 ```
 python -m unittest                      # tests, using the installed Stockfish
-python scripts/generate_puzzles.py      # rebuilds the puzzle pack
+python scripts/generate_puzzles.py      # adds more puzzles to the pack
 python tests/check_colors.py            # checks contrast in every theme and board
 python scripts/build_exe.py             # builds the executable (requires pyinstaller)
 python app/coach_cli.py live            # current position in the terminal

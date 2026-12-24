@@ -11,11 +11,14 @@ THEME_NAMES = {
     "mate1": "Mate em 1",
     "mate2": "Mate em 2",
     "mate3": "Mate em 3",
+    "mate4": "Mate em 4",
+    "mate5": "Mate em 5",
+    "defense": "Defesa",
     "material": "Ganhar material",
     "combo": "Combinações",
     "mine": "Meus erros",
 }
-THEME_LEVEL = {"mate1": 1, "material": 2, "mate2": 3, "combo": 3, "mate3": 4}
+THEME_LEVEL = {"mate1": 1, "material": 2, "mate2": 3, "combo": 3, "defense": 3, "mate3": 4, "mate4": 4, "mate5": 4}
 PHASE_NAMES = {"abertura": "Abertura", "meio-jogo": "Meio-jogo", "final": "Final"}
 MOTIFS = {
     "hangs": "Deixar peças à mercê do adversário",

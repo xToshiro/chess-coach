@@ -215,6 +215,7 @@ section { display: grid; gap: 12px; align-content: start; }
 .choices legend { font-weight: 700; padding: 0 0 8px; }
 .choice { display: flex; gap: 12px; align-items: center; background: var(--panel); border: 2px solid transparent; border-radius: var(--radius); padding: 10px 12px; cursor: pointer; }
 .choice:hover { background: var(--raised); }
+.choice:has(input:disabled) { opacity: .45; cursor: not-allowed; }
 .choice input { position: absolute; opacity: 0; }
 .choice:has(input:checked) { border-color: var(--accent); background: var(--raised); }
 .choice:has(input:focus-visible) { outline: 3px solid var(--accent-text); }

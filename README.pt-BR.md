@@ -80,6 +80,8 @@ No fim, clique em **Revisar partida**. Você vê sua precisão, o gráfico da pa
 
 **Problemas** mistura táticas conferidas pelo Stockfish com posições das suas próprias partidas, que voltam de tempos em tempos com revisão espaçada. Se você erra, o tabuleiro mostra a resposta do adversário e deixa tentar de novo. Há também o treino contra o relógio: 3 ou 5 minutos, e três erros encerram.
 
+Escolha o tipo que quer treinar: xeque-mate, ganhar material, **sacrifício**, **cálculo longo** (quatro lances ou mais), garfo, cravada, espeto, ataque descoberto, lance silencioso, defesa, rei preso (mate do corredor e sufocado), promoção ou táticas de final. O **Variado** mistura todos.
+
 ![Um problema criado a partir de um erro seu](docs/images/puzzle.png)
 
 ### 5. Aprenda aberturas e finais
@@ -142,7 +144,7 @@ Use o Python do ambiente criado na primeira abertura: `~/.chess-coach/venv/bin/p
 
 ```
 python -m unittest                      # testes, usam o Stockfish instalado
-python scripts/generate_puzzles.py      # recria o pacote de problemas
+python scripts/generate_puzzles.py      # acrescenta problemas ao pacote
 python tests/check_colors.py            # confere o contraste de cada tema e tabuleiro
 python scripts/build_exe.py             # gera o executável (exige pyinstaller)
 python app/coach_cli.py live            # posição atual no terminal

@@ -246,18 +246,33 @@ async function inviteFriend(times) {
 
 async function puzzlesPage() {
   const d = await api("/home"), due = d.stats.mistakes_due;
-  const levels = [[1, "Mate em 1", "Iniciante"], [2, "Ganhar material", "Casual"], [3, "Mate em 2", "Intermediário"], [4, "Mate em 3", "Avançado"]];
+  const levels = [[0, "Todos", "Mistura os quatro níveis"], [1, "Iniciante", "Mate em 1"], [2, "Casual", "Ganhe material em um lance"], [3, "Intermediário", "Dois lances, ou uma defesa"], [4, "Avançado", "Três lances ou mais"]];
+  const all = Object.fromEntries([1, 2, 3, 4].map(n => [n, 1]));
+  const types = [{ id: "", name: "Variado", about: "Mistura tudo, com até um terço dos seus próprios erros.", levels: all }, ...d.puzzle_types];
   put(main, h`<div class="page"><header><h1>Problemas</h1><p class="muted">Os que você erra voltam no dia seguinte. Os que acerta voltam cada vez mais espaçados.</p></header>
     <section class="panel"><h2>Contra o relógio</h2><p class="muted">Bom para treinar blitz. Resolva o máximo que puder antes de o tempo acabar. Começa fácil e vai subindo. Três erros encerram.</p>
       <div class="row">${[180, 300].map(t => h`<button type="button" class="primary" data-rush="${t}">${t / 60} minutos${d.stats.rush[t] ? ` (recorde: ${d.stats.rush[t]})` : ""}</button>`)}</div></section>
     <section class="panel"><h2>Meus erros</h2><p class="muted">${due ? `${due} ${due > 1 ? "posições das suas partidas prontas" : "posição das suas partidas pronta"} para rever.` : "Revise uma partida e os erros dela aparecem aqui como problemas."}</p>
       <div><button class="primary" id="mine" ${due ? "" : "disabled"}>Rever meus erros</button></div></section>
-    <form><fieldset class="choices"><legend>Nível</legend>${levels.map(([v, n, t]) => h`<label class="choice"><input type="radio" name="level" value="${v}" ${v === d.suggest.puzzle_level ? "checked" : ""}><span><strong>${n}</strong><span class="muted small">${t}</span></span></label>`)}</fieldset>
+    <form><fieldset class="choices"><legend>Tipo</legend>${types.map(t => h`<label class="choice"><input type="radio" name="theme" value="${t.id}" ${t.id ? "" : "checked"}><span><strong>${t.name}</strong><span class="muted small">${t.about}</span></span></label>`)}</fieldset>
+      <br><fieldset class="choices"><legend>Nível</legend>${levels.map(([v, n, t]) => h`<label class="choice"><input type="radio" name="level" value="${v}" ${v === d.suggest.puzzle_level ? "checked" : ""}><span><strong>${n}</strong><span class="muted small">${t}</span></span></label>`)}</fieldset>
       <br><fieldset class="choices compact"><legend>Quantidade</legend>${[5, 10, 20].map(n => h`<label class="choice"><input type="radio" name="count" value="${n}" ${n === 10 ? "checked" : ""}><span>${n}</span></label>`)}</fieldset>
       <br><div style="max-width:420px"><button class="primary big">Começar</button></div></form></div>`);
   main.querySelectorAll("[data-rush]").forEach(b => b.onclick = () => start({ kind: "puzzles", rush: +b.dataset.rush }));
   $("#mine").onclick = () => start({ kind: "puzzles", source: "mine", count: 10 });
-  $("form").onsubmit = e => { e.preventDefault(); const f = new FormData(e.target); start({ kind: "puzzles", level: +f.get("level"), count: +f.get("count") }); };
+  const form = $("form"), radios = [...form.querySelectorAll("[name=level]")];
+  let wanted = d.suggest.puzzle_level; // o nível do usuário, para quando voltar a existir no tipo escolhido
+  form.onchange = e => {
+    if (e.target.name === "level") wanted = +e.target.value;
+    const type = types.find(t => t.id === form.elements.theme.value);
+    for (const r of radios) {
+      r.disabled = +r.value > 0 && !type.levels[r.value];
+      r.closest(".choice").title = r.disabled ? "Não há problemas deste tipo neste nível" : "";
+    }
+    // Ao trocar de tipo, começa por todos os níveis dele; no variado, pelo nível do usuário.
+    if (e.target.name === "theme") radios.find(r => +r.value === (type.id ? 0 : wanted)).checked = true;
+  };
+  form.onsubmit = e => { e.preventDefault(); const f = new FormData(form); start({ kind: "puzzles", theme: f.get("theme") || null, level: +f.get("level"), count: +f.get("count") }); };
 }
 
 const LEVEL_NAMES = ["", "Iniciante", "Casual", "Intermediário", "Avançado"];
@@ -896,7 +911,7 @@ class Screen {
       again: () => start(s.kind === "play" ? { kind: "play", bot: s.bot, color: other(s.color), coach: s.coach, versus: !!s.versus, time: s.time || "none", chess960: !!s.chess960 } : { kind: s.kind, ref: s.ref }),
       practice: () => start({ kind: "opening", ref: s.ref, guided: false }),
       rush: () => start({ kind: "puzzles", rush: s.rush.limit }), missed: () => start({ kind: "puzzles", source: "missed", game: s.id }),
-      more: () => start({ kind: "puzzles", count: s.total, level: +(s.title.match(/\d/) || [2])[0] }),
+      more: () => start({ kind: "puzzles", count: s.total, theme: s.theme, level: s.level ?? +(s.title.match(/\d/) || [2])[0] }),
     };
     on("[data-a]", b => acts[b.dataset.a]());
     on("[data-ply]", b => this.go(+b.dataset.ply));
@@ -970,23 +985,25 @@ class Screen {
     const legend = helped ? h`<p class="muted small">Amarelo: resolvido com dica ou depois de errar.</p>` : "";
     if (done) {
       put(side, h`<header><h2>Sessão concluída</h2></header><div class="scroll"><div class="block"><p style="font-size:24px;font-weight:700">${ok} de ${s.total} de primeira</p>${s.rating ? h`<p>Seu rating de problemas: <strong>${s.rating.after}${s.rating.provisional ? "?" : ""}</strong></p>` : ""}${dots}${legend}<p>${ok === s.total ? "Tudo certo de primeira. Tente um nível acima." : "Os outros voltam para revisão a partir de amanhã."}</p></div></div>
-        <footer><button class="primary big" data-a="more" ${s.title.startsWith("Problemas") ? "" : "hidden"}>Mais ${s.total}</button><a class="btn" href="#/">Voltar ao início</a></footer>`);
+        <footer><button class="primary big" data-a="more" ${s.theme || s.title.startsWith("Problemas") && s.title !== "Problemas perdidos" ? "" : "hidden"}>Mais ${s.total}</button><a class="btn" href="#/">Voltar ao início</a></footer>`);
       return;
     }
     const turn = `Você joga de ${COLOR[s.puzzle.color]}`;
-    const lead = s.puzzle.played ? `Na partida você jogou ${s.puzzle.played}. Encontre um lance melhor.` : "Encontre o melhor lance.";
+    const lead = s.puzzle.played ? `Na partida você jogou ${s.puzzle.played}. Encontre um lance melhor.` : s.theme === "long" ? `Calcule até o fim antes de jogar: são ${s.puzzle.moves} lances seus.` : s.puzzle.id[0] !== "m" && s.puzzle.theme === "Salve a posição" ? "Você está em apuros. Só um lance segura a posição." : "Encontre o melhor lance.";
+    const place = `${s.theme ? s.title.split(",")[0] + ". " : ""}Problema ${s.index + 1} de ${s.total}`;
+    const kinds = s.solved_current && s.puzzle.types.length ? h`<p class="muted small">Neste problema: ${s.puzzle.types.join(", ").toLowerCase()}.</p>` : "";
     const sequence = (frames, at) => h`<p class="sequence">${frames.map((f, i) => h`<span class="${i === at ? "on" : ""}">${f.san}</span>`)}</p>`;
     if (this.demo) {
       const d = this.demo;
-      put(side, h`<header><h2>${s.puzzle.theme}</h2><p class="muted small">Problema ${s.index + 1} de ${s.total}</p></header>
+      put(side, h`<header><h2>${s.puzzle.theme}</h2><p class="muted small">${place}</p></header>
         <div class="scroll">${this.speech(h`${tag("mistake")} ${d.back ? "Voltando para você tentar de novo" : "Veja o que acontece"}`, d.text, sequence(d.frames, d.back ? -1 : d.at))}<div class="block">${dots}${legend}</div></div>
         <footer><button data-a="skip">Pular</button></footer>`);
       return;
     }
     const again = this.refutation && !s.solved_current ? h`${sequence(this.refutation.frames, -1)}<div class="row"><button data-a="replay">Ver de novo</button></div>` : "";
     const box = this.hint && !s.solved_current ? this.speech("Dica", this.hint.text) : this.note ? this.speech(h`${tag(this.note.code)} ${this.note.label}`, this.note.text, again) : this.speech(turn, lead, "", pieceUrl(s.puzzle.color === "white" ? "wK" : "bK"));
-    put(side, h`<header><h2>${s.puzzle.theme}</h2><p class="muted small">Problema ${s.index + 1} de ${s.total}</p></header>
-      <div class="scroll">${box}<div class="block">${dots}${legend}</div></div>
+    put(side, h`<header><h2>${s.puzzle.theme}</h2><p class="muted small">${place}</p></header>
+      <div class="scroll">${box}<div class="block">${dots}${legend}${kinds}</div></div>
       <footer>${s.solved_current ? h`<button class="primary big" data-a="next">${s.index + 1 < s.total ? "Próximo" : "Ver resultado"}</button>` :
         h`<div class="row fill"><button data-a="hint">${this.hint ? "Mostrar o lance" : "Dica"}</button><button data-a="reveal">Ver solução</button></div><p class="muted small">Usar dica ou ver a solução traz o problema de volta amanhã.</p>`}</footer>`);
   }

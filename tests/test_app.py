@@ -13,6 +13,7 @@ import chess  # noqa: E402
 from fastapi import HTTPException  # noqa: E402
 
 from app import coach, content, lan, rating, server as srv, store  # noqa: E402
+from scripts import tactics  # noqa: E402
 from tests import check_colors  # noqa: E402
 
 
@@ -73,8 +74,37 @@ class ContentTest(unittest.TestCase):
             for uci in p["solution"]:
                 self.assertIn(chess.Move.from_uci(uci), board.legal_moves)
                 board.push_uci(uci)
-            if p["theme"] in ("mate1", "mate2", "mate3"):
+            if p["theme"][4:].isdigit():  # mate1, mate2...
                 self.assertTrue(board.is_checkmate(), p["id"])
+                self.assertEqual((len(p["solution"]) + 1) // 2, int(p["theme"][4:]))
+            self.assertEqual("mate" in srv.puzzle_types(p), board.is_checkmate(), p["id"])
+            self.assertIn(p["theme"], srv.THEMES)
+            self.assertEqual(p["tags"], tactics.find(p["fen"], p["solution"]), p["id"])
+
+    def test_tactics_are_recognized(self):
+        for theme, fen, solution in [
+            ("fork", "4k3/8/8/3q4/8/2N5/8/4K3 w - - 0 1", "c3d5"),  # só captura: não é garfo
+            ("fork", "r3k3/8/8/1N6/8/8/8/4K3 w - - 0 1", "b5c7 e8d7 c7a8"),
+            ("skewer", "4q3/8/4k3/8/8/8/8/R5K1 w - - 0 1", "a1e1 e6d7 e1e8"),
+            ("sacrifice", "6rk/6pp/8/6N1/2Q5/8/8/6K1 w - - 0 1", "c4g8 h8g8 g5e6"),
+            ("smothered", "6rk/6pp/8/6N1/8/8/8/6K1 w - - 0 1", "g5f7"),
+            ("backrank", "6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1", "a1a8"),
+            ("promotion", "8/P6k/8/8/8/8/8/K7 w - - 0 1", "a7a8q"),
+            ("discovered", "4k3/8/8/8/4N3/8/8/4RK2 w - - 0 1", "e4c5"),
+        ]:
+            self.assertEqual(theme in tactics.find(fen, solution.split()), solution != "c3d5", theme)
+
+    def test_every_puzzle_type_can_be_trained(self):
+        menu = srv.puzzle_menu()
+        self.assertEqual([t["id"] for t in menu], list(srv.PUZZLE_TYPES))
+        for t in menu:
+            for level in [0] + [n for n, k in t["levels"].items() if k]:
+                s = create(kind="puzzles", theme=t["id"], level=level, count=5)
+                for p in store.load_session(s["id"])["queue"]:
+                    self.assertIn(t["id"], srv.puzzle_types(p))
+                    self.assertIn(p["level"], [level] if level else [1, 2, 3, 4])
+        with self.assertRaises(srv.HTTPException):
+            create(kind="puzzles", theme="inexistente")
 
 
 class PlayTest(unittest.TestCase):
