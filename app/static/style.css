@@ -112,6 +112,8 @@ section { display: grid; gap: 12px; align-content: start; }
 .choice:has(input:focus-visible) { outline: 3px solid var(--green-text); }
 .choice img { width: 46px; height: 46px; flex: none; background: #8b8680; border-radius: 6px; }
 .choice strong { display: block; }
+.choices.compact .choice img { width: 26px; height: 26px; }
+.choices.compact .choice img + img { margin-left: -8px; }
 .choices.compact { grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: 420px; }
 
 /* Tela do tabuleiro */
@@ -158,7 +160,8 @@ section { display: grid; gap: 12px; align-content: start; }
 .side footer { padding: 12px 16px; background: var(--nav); display: grid; gap: 8px; }
 
 .speech { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px; align-items: start; }
-.speech > img { width: 40px; height: 40px; background: var(--raised); border-radius: 6px; }
+.speech > img { width: 40px; height: 40px; background: #8b8680; border-radius: 6px; }
+.speech > img.coach { background: var(--green-deep); }
 .speech .verdict { font-weight: 700; display: flex; gap: 8px; align-items: center; }
 .pc-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 3px; font-size: 14px; }
 .pc-list li { padding-left: 20px; position: relative; }
@@ -198,6 +201,9 @@ progress { width: 100%; height: 10px; accent-color: var(--green); }
 .dots { display: flex; gap: 6px; flex-wrap: wrap; }
 .dots i { width: 24px; height: 24px; border-radius: 5px; background: var(--raised); display: grid; place-items: center; font-style: normal; font-weight: 800; font-size: 13px; color: #1d1b19; }
 .dots .ok { background: #96c462; } .dots .no { background: var(--worst); }
+.fig { width: 1.3em; height: 1.3em; vertical-align: -.28em; margin-right: 1px; filter: drop-shadow(0 0 .7px #fff) drop-shadow(0 0 .7px #fff); }
+.your-turn { color: var(--green-text); font-size: 13px; font-weight: 600; }
+.dots .help { background: var(--warn); }
 .dots .now { box-shadow: 0 0 0 2px var(--text); }
 
 /* Progresso */

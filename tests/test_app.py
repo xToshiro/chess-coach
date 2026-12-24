@@ -158,9 +158,28 @@ class TrainingTest(unittest.TestCase):
         s = create(kind="puzzles", count=2, level=1)
         self.assertFalse(srv.api_reveal(s["id"])["results"][0]["ok"])
 
+    def test_solved_after_a_hint_is_not_shown_as_wrong(self):
+        s = create(kind="puzzles", count=1, level=1)
+        srv.api_hint(s["id"], srv.HintRequest())
+        uci = store.load_session(s["id"])["queue"][0]["solution"][0]
+        r = srv.api_solve(s["id"], srv.MoveRequest(uci=uci, ply=0))["results"][0]
+        self.assertEqual((r["ok"], r["how"]), (False, "helped"))
+
     def test_explain(self):
         r = srv.api_explain(srv.ExplainRequest(fen="r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3", color="black"))
         self.assertIn("mate", r["threat"])
+
+    def test_texts_follow_the_color(self):
+        fen = "r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3"
+        r = srv.api_explain(srv.ExplainRequest(fen=fen, color="black", you=False))
+        self.assertIn("das brancas: ♕", r["threat"])
+        self.assertIn("das pretas", r["plan"])
+        self.assertNotIn("ocê", json.dumps(r, ensure_ascii=False))
+        s = create(kind="analysis", moves=["e2e4", "e7e5", "d1h5", "b8c6", "h5f7", "e8f7"])
+        text = srv.api_coach(s["id"], srv.PlyRequest(ply=5))["feedback"]["text"]
+        self.assertIn("♚xf7 ganha a dama", text)
+        self.assertRegex(text, "Melhor era [♔♕♖♗♘a-h]")
+        self.assertEqual(srv.eco_db.lookup_history(["e2e4", "c7c5"])["name"], "Defesa Siciliana")
 
     def test_import_and_export(self):
         s = create(kind="analysis", pgn='[White "Ana"]\n[Black "Beto"]\n\n1. e4 e5 2. Nf3 *')

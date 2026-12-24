@@ -14,6 +14,85 @@ ECO_DIR = BASE_DIR / "books" / "eco"
 POLYGLOT_DIR = BASE_DIR / "books" / "polyglot"
 
 
+# Nomes de aberturas em português. O que não está aqui segue as regras de _translate.
+_NAMES = {
+    "Ruy Lopez": "Ruy López",
+    "Italian Game": "Abertura Italiana",
+    "English Opening": "Abertura Inglesa",
+    "Scotch Game": "Abertura Escocesa",
+    "Four Knights Game": "Quatro Cavalos",
+    "Three Knights Opening": "Três Cavalos",
+    "Two Knights Defense": "Defesa dos Dois Cavalos",
+    "Vienna Game": "Abertura Vienense",
+    "Center Game": "Abertura do Centro",
+    "Bishop's Opening": "Abertura do Bispo",
+    "King's Pawn Game": "Abertura do Peão do Rei",
+    "King's Pawn Opening": "Abertura do Peão do Rei",
+    "King's Knight Opening": "Abertura do Cavalo do Rei",
+    "Queen's Pawn Game": "Abertura do Peão da Dama",
+    "Queen's Gambit": "Gambito da Dama",
+    "King's Gambit": "Gambito do Rei",
+    "King's Indian Defense": "Defesa Índia do Rei",
+    "King's Indian Attack": "Ataque Índio do Rei",
+    "Queen's Indian Defense": "Defesa Índia da Dama",
+    "Old Indian Defense": "Defesa Índia Antiga",
+    "Indian Defense": "Defesa Índia",
+    "Nimzo-Indian Defense": "Defesa Nimzoíndia",
+    "Bogo-Indian Defense": "Defesa Bogoíndia",
+    "Sicilian Defense": "Defesa Siciliana",
+    "French Defense": "Defesa Francesa",
+    "Dutch Defense": "Defesa Holandesa",
+    "Slav Defense": "Defesa Eslava",
+    "Semi-Slav Defense": "Defesa Semieslava",
+    "Scandinavian Defense": "Defesa Escandinava",
+    "Modern Defense": "Defesa Moderna",
+    "Catalan Opening": "Abertura Catalã",
+    "Polish Opening": "Abertura Polonesa",
+    "Hungarian Opening": "Abertura Húngara",
+    "Main Line": "Linha Principal",
+    "Fried Liver Attack": "Ataque Fegatello",
+    "Berlin Defense": "Defesa Berlinense",
+}
+_ADJECTIVES = {
+    "Classical": "Clássica", "Modern": "Moderna", "Old": "Antiga", "Open": "Aberta", "Closed": "Fechada",
+    "Exchange": "das Trocas", "Advance": "do Avanço", "Symmetrical": "Simétrica", "Dragon": "do Dragão",
+    "Accelerated Dragon": "do Dragão Acelerado", "Fianchetto": "do Fianqueto", "Normal": "Normal",
+    "Four Knights": "dos Quatro Cavalos", "Three Knights": "dos Três Cavalos", "Two Knights": "dos Dois Cavalos",
+    "Orthodox": "Ortodoxa", "Russian": "Russa", "Berlin": "Berlinense", "Traditional": "Tradicional",
+    "Kingside": "da Ala do Rei", "Queenside": "da Ala da Dama", "Bishop's": "do Bispo", "Knight's": "do Cavalo",
+    "Central": "Central", "English": "Inglesa", "Italian": "Italiana", "Spanish": "Espanhola", "Hungarian": "Húngara",
+}
+_KINDS = [
+    ("Countergambit", "Contragambito"), ("Gambit", "Gambito"), ("Variation", "Variante"), ("Defense", "Defesa"),
+    ("Attack", "Ataque"), ("System", "Sistema"), ("Opening", "Abertura"), ("Line", "Linha"),
+    ("Formation", "Formação"), ("Game", "Abertura"),
+]
+
+
+def _translate(part: str) -> str:
+    if part in _NAMES:
+        return _NAMES[part]
+    for english, ending in ((" Accepted", " Aceito"), (" Declined", " Recusado")):
+        if part.endswith(english):
+            base = _translate(part[: -len(english)])
+            return base + (ending if base.startswith(("Gambito", "Contragambito")) else ending[:-1] + "a")
+    if part.startswith("with "):
+        return "com " + part[5:]
+    for english, portuguese in _KINDS:
+        if part.endswith(" " + english):
+            rest = part[: -len(english) - 1]
+            word = _ADJECTIVES.get(rest, rest)
+            rest = rest[:-2] if rest.endswith("'s") else rest
+            word = rest if word.endswith("'s") else word
+            feminine = portuguese in ("Variante", "Defesa", "Abertura", "Linha", "Formação")
+            return f"{portuguese} {word if feminine or word.startswith(('da ', 'do ', 'das ', 'dos ')) else rest}"
+    return part
+
+
+def portuguese_name(name: str) -> str:
+    return ": ".join(", ".join(_translate(p) for p in block.split(", ")) for block in name.split(": "))
+
+
 class OpeningDatabase:
     """Indexa os TSV do Lichess chess-openings por posição (sem contadores)."""
 
@@ -42,7 +121,7 @@ class OpeningDatabase:
             return
         self.by_epd[self._key(board)] = {
             "eco": (row.get("eco") or "").strip(),
-            "name": (row.get("name") or "").strip(),
+            "name": portuguese_name((row.get("name") or "").strip()),
             "pgn": pgn,
         }
         self.count += 1

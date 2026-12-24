@@ -39,6 +39,10 @@ def judged_moves(s: Dict[str, Any]) -> List[Dict[str, Any]]:
     ]
 
 
+def _pt(value: float) -> str:
+    return str(value).replace(".", ",")
+
+
 def _mean(values: List[float]) -> Optional[float]:
     return round(sum(values) / len(values), 1) if values else None
 
@@ -132,9 +136,9 @@ def _assess(phases: List, themes: List, motifs: List, trend: List) -> Any:
     if len(known) >= 2 and known[-1]["value"] - known[0]["value"] >= 3:
         low, high = known[0], known[-1]
         target = {"abertura": "aberturas", "meio-jogo": "problemas", "final": "finais"}[low["id"]]
-        strong.append({"text": f"{high['name']}: precisão de {high['value']}%, sua melhor fase."})
+        strong.append({"text": f"{high['name']}: precisão de {_pt(high['value'])}%, sua melhor fase."})
         weak.append(
-            {"text": f"{low['name']}: precisão de {low['value']}%, sua fase mais fraca.", "go": target}
+            {"text": f"{low['name']}: precisão de {_pt(low['value'])}%, sua fase mais fraca.", "go": target}
         )
     for t in themes:
         if t["count"] < MIN_TRIES or t["id"] == "mine":
@@ -151,9 +155,9 @@ def _assess(phases: List, themes: List, motifs: List, trend: List) -> Any:
         half = len(trend) // 2
         delta = _mean([t["accuracy"] for t in trend[half:]]) - _mean([t["accuracy"] for t in trend[:half]])
         if delta >= 2:
-            strong.append({"text": f"Evolução: sua precisão subiu {delta:.1f} pontos nas partidas recentes."})
+            strong.append({"text": f"Evolução: sua precisão subiu {_pt(round(delta, 1))} pontos nas partidas recentes."})
         elif delta <= -2:
-            weak.append({"text": f"Sua precisão caiu {-delta:.1f} pontos nas partidas recentes."})
+            weak.append({"text": f"Sua precisão caiu {_pt(round(-delta, 1))} pontos nas partidas recentes."})
     return strong[:4], weak[:4]
 
 

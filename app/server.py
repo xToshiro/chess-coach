@@ -229,6 +229,7 @@ def brief(s: Dict[str, Any]) -> Dict[str, Any]:
         for k in ("id", "kind", "title", "status", "color", "created_at", "updated_at", "outcome", "success", "bot",
                   "parent")
     }
+    out["view"] = s.get("color") or "white"  # lado de baixo na miniatura
     out["plies"] = len(s["moves"])
     out["checkpoints"] = len(s.get("checkpoints", []))
     out["fen"] = s["moves"][-1]["fen"] if s["moves"] else s["initial_fen"]
@@ -238,6 +239,7 @@ def brief(s: Dict[str, Any]) -> Dict[str, Any]:
         out["solved"] = sum(r["ok"] for r in s["results"])
         out["total"] = len(s["queue"])
         out["fen"] = s["queue"][min(s["index"], len(s["queue"]) - 1)]["fen"]
+        out["view"] = side(chess.Board(out["fen"]).turn)
     return out
 
 
@@ -321,6 +323,7 @@ class BranchRequest(BaseModel):
 class ExplainRequest(BaseModel):
     fen: str
     color: str = "white"
+    you: bool = True  # falso na análise livre, em que ninguém é "você"
 
 
 class NoteRequest(BaseModel):
@@ -626,8 +629,8 @@ def api_move(sid: str, req: MoveRequest) -> Dict[str, Any]:
                 return view(
                     s,
                     wrong={
-                        "text": f"{coach.fig(board.san(move))} não é o lance desta linha. "
-                        f"A linha segue com {coach.fig(board.san(expected))}, que {coach.describe(board, expected)}.",
+                        "text": f"{coach.fig(board.san(move), board.turn)} não é o lance desta linha. "
+                        f"A linha segue com {coach.fig(board.san(expected), board.turn)}, que {coach.describe(board, expected)}.",
                         "uci": expected.uci(),
                     },
                 )
@@ -691,7 +694,7 @@ def api_coach(sid: str, req: PlyRequest) -> Dict[str, Any]:
         # Empate por repetição ou 50 lances: o motor não o vê só pela posição.
         after = {**after, "score": {"type": "cp", "value": 0, "cp_equiv": 0, "display": "0.00"}, "game_over": True}
     in_book = s["initial_fen"] == chess.STARTING_FEN and req.ply <= 30 and eco_db.lookup(after_board) is not None
-    feedback = coach.judge(board, move, before, after, in_book)
+    feedback = coach.judge(board, move, before, after, in_book, you=s["color"] is not None)
     with store.LOCK:
         s = store.load_session(sid)
         if req.ply > len(s["moves"]) or s["moves"][req.ply - 1]["fen"] != entry["fen"]:
@@ -719,7 +722,7 @@ def api_hint(sid: str, req: HintRequest) -> Dict[str, Any]:
         name = coach.your(board.piece_type_at(best.from_square))
         square = chess.square_name(best.from_square)
         return {
-            "text": f"{coach.fig(board.san(best))} {coach.describe(board, best)}." if req.level >= 2
+            "text": f"{coach.fig(board.san(best), board.turn)} {coach.describe(board, best)}." if req.level >= 2
             else f"Olhe para {name} em {square}.",
             "from": square,
             "uci": best.uci() if req.level >= 2 else None,
@@ -854,7 +857,7 @@ def api_explain(req: ExplainRequest) -> Dict[str, Any]:
         passed.push(chess.Move.null())
         if passed.is_valid():
             threat = engine_mgr.analyze(chess.Board(passed.fen()), time_limit=0.2, multipv=1)
-    return coach.explain_position(board, engine_mgr.analyze(board), threat, color)
+    return coach.explain_position(board, engine_mgr.analyze(board), threat, color, req.you)
 
 
 # --- Problemas -----------------------------------------------------------------
@@ -962,7 +965,7 @@ def puzzle_view(s: Dict[str, Any]) -> Dict[str, Any]:
         "puzzle": {
             "id": item["id"],
             "theme": THEMES[item["theme"]],
-            "played": coach.fig(item["played"]) if item.get("played") else None,
+            "played": coach.fig(item["played"], chess.Board(item["fen"]).turn) if item.get("played") else None,
             "color": side(chess.Board(item["fen"]).turn),
             "last": last,
         },
@@ -970,14 +973,16 @@ def puzzle_view(s: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def record_result(s: Dict[str, Any], ok: bool) -> None:
+def record_result(s: Dict[str, Any], how: str) -> None:
+    """how: "first" (de primeira), "helped" (após erro ou dica) ou "shown" (viu a solução)."""
+    ok = how == "first"
     pid = s["queue"][s["index"]]["id"]
-    s["results"].append({"id": pid, "ok": ok, "at": store.now()})
+    s["results"].append({"id": pid, "ok": ok, "how": how, "at": store.now()})
     training = store.load_training()
     p = training["progress"].get(pid, {"streak": 0, "tries": 0})
     p["tries"] += 1
     p["streak"] = p["streak"] + 1 if ok else 0
-    days = REVIEW_DAYS[min(p["streak"], len(REVIEW_DAYS)) - 1] if ok else 0
+    days = REVIEW_DAYS[min(p["streak"], len(REVIEW_DAYS)) - 1] if ok else 1
     p["due"] = (date.today() + timedelta(days=days)).isoformat()
     training["progress"][pid] = p
     store.save_training(training)
@@ -1011,8 +1016,8 @@ def api_solve(sid: str, req: MoveRequest) -> Dict[str, Any]:
             elif after_a["game_over"]:
                 text = "Esse lance empata a partida."
             else:
-                answer = coach.fig(after_a["lines"][0]["pv_san"][0])
-                text = f"{coach.fig(board.san(move))} não resolve. O adversário responde {answer}."
+                answer = coach.fig(after_a["lines"][0]["pv_san"][0], after.turn)
+                text = f"{coach.fig(board.san(move), board.turn)} não resolve. O adversário responde {answer}."
     with store.LOCK:
         fresh = editable(sid)
         if (fresh["index"], fresh["step"], fresh["solved_current"]) != (s["index"], s["step"], s["solved_current"]):
@@ -1034,11 +1039,11 @@ def api_solve(sid: str, req: MoveRequest) -> Dict[str, Any]:
                 s["step"] += 1
         if done:
             s["solved_current"] = True
-            record_result(s, not s["failed"])
+            record_result(s, "helped" if s["failed"] else "first")
         store.save_session(s)
         out = view(s, correct=True, frames=frames)
         if done:
-            out["text"] = f"{coach.fig(board.san(move))} {coach.describe(board, move)}."
+            out["text"] = f"{coach.fig(board.san(move), board.turn)} {coach.describe(board, move)}."
             out["position"] = {**position(after), "legal": {}}
             out["puzzle"]["last"] = move.uci()
         return out
@@ -1055,12 +1060,12 @@ def api_reveal(sid: str) -> Dict[str, Any]:
         board = puzzle_board(s)
         frames, sans = [], []
         for uci in item["solution"][s["step"] :]:
-            sans.append(coach.fig(board.san(chess.Move.from_uci(uci))))
+            sans.append(coach.fig(board.san(chess.Move.from_uci(uci)), board.turn))
             board.push_uci(uci)
             frames.append({"uci": uci, "fen": board.fen()})
         s["step"] = len(item["solution"])
         s["failed"] = s["solved_current"] = True
-        record_result(s, False)
+        record_result(s, "shown")
         store.save_session(s)
         out = view(s, frames=frames, text=" ".join(sans))
         out["position"]["legal"] = {}
@@ -1117,4 +1122,13 @@ def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
 
-app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+class FreshFiles(StaticFiles):
+    """Faz o navegador conferir se há versão nova, para atualizações valerem na hora."""
+
+    def file_response(self, *args: Any, **kwargs: Any) -> Response:
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+app.mount("/static", FreshFiles(directory=str(STATIC_DIR)), name="static")

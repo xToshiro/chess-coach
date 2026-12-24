@@ -2,12 +2,18 @@ import { Board, parseFen, pieceUrl } from "./board.js";
 
 const main = document.getElementById("main"), dialog = document.getElementById("dialog");
 const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-const TAGS = { book: "♗", best: "★", excellent: "!", good: "✓", inaccuracy: "?!", mistake: "?", blunder: "??" };
+const TAGS = { book: "≡", best: "★", excellent: "!", good: "✓", inaccuracy: "?!", mistake: "?", blunder: "??" };
 const LABELS = { best: "Melhor lance", excellent: "Excelente", good: "Bom", book: "De livro", inaccuracy: "Imprecisão", mistake: "Erro", blunder: "Erro grave" };
 const BAD = ["inaccuracy", "mistake", "blunder"];
-const COACH_IMG = "/pieces/wN.svg";
+const COACH_IMG = "/static/coach.svg";
 const other = c => (c === "white" ? "black" : "white");
-const fig = san => san.replace(/[KQRBN]/g, c => ({ K: "♚", Q: "♛", R: "♜", B: "♝", N: "♞" })[c]);
+const FIGURES = "♔♕♖♗♘♚♛♜♝♞", FIGURE_NAMES = ["rei", "dama", "torre", "bispo", "cavalo"];
+// Símbolo da peça na cor de quem jogou; esc() o troca pela imagem da peça.
+const fig = (san, color) => san.replace(/[KQRBN]/g, c => FIGURES["KQRBN".indexOf(c) + (color === "white" ? 0 : 5)]);
+const figs = (sans, color) => sans.map((san, i) => fig(san, i % 2 ? other(color) : color)).join(" ");
+const COLOR = { white: "brancas", black: "pretas" };
+const turnOf = fen => (fen.includes(" w ") ? "white" : "black");
+const num = v => String(v).replace(".", ",");
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const prefs = {
   get: (k, d) => { try { return JSON.parse(localStorage.getItem("cc." + k)) ?? d; } catch { return d; } },
@@ -17,7 +23,10 @@ const prefs = {
 // Template que escapa tudo, menos o que já é HTML nosso.
 class Safe { constructor(s) { this.s = s; } toString() { return this.s; } }
 const esc = v => v instanceof Safe ? v.s : Array.isArray(v) ? v.map(esc).join("") : v == null || v === false ? "" :
-  String(v).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+  String(v).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`).replace(/[♔-♞]/g, c => {
+    const i = FIGURES.indexOf(c);
+    return i < 0 ? c : `<img class="fig" src="/pieces/${i < 5 ? "w" : "b"}${"KQRBN"[i % 5]}.svg" alt="${FIGURE_NAMES[i % 5]} ">`;
+  });
 const h = (s, ...v) => new Safe(s.reduce((a, t, i) => a + esc(v[i - 1]) + t));
 const $ = (sel, root = main) => root.querySelector(sel);
 const put = (el, html) => { el.innerHTML = esc(html); };
@@ -71,20 +80,21 @@ function mini(fen, color = "white") {
   }
   return h`<div class="mini" aria-hidden="true">${cells}</div>`;
 }
-const BOT_IMG = ["", "wP", "bP", "wN", "bN", "bB", "bR", "bQ", "bK"];
-const botImg = id => pieceUrl(BOT_IMG[id] || "bK");
+// Cada adversário tem uma peça; a cor é sempre a que ele está jogando.
+const BOT_PIECE = " PPNNBRQK";
+const botImg = (id, color = "white") => pieceUrl(color[0] + (BOT_PIECE[id] || "K"));
 const tag = code => h`<span class="tag ${code}" title="${LABELS[code]}">${TAGS[code]}</span>`;
 const when = iso => new Date(iso).toLocaleDateString("pt-BR", { day: "numeric", month: "short" }) + ", " + iso.slice(11, 16);
 
 function status(s) {
-  if (s.kind === "puzzles") return `${s.solved} de ${s.total} resolvidos` + (s.status === "active" ? ", em andamento" : "");
+  if (s.kind === "puzzles") return `${s.solved} de ${s.total} certos de primeira` + (s.status === "active" ? ", em andamento" : "");
   if (s.status === "active") return s.kind === "analysis" ? `${s.plies} lances` : "Em andamento";
   if (s.kind === "opening") return "Linha concluída";
   if (s.kind === "endgame") return s.success ? "Objetivo cumprido" : "Não deu desta vez";
   return s.outcome.winner === null ? "Empate" : (s.outcome.winner === s.color ? "Vitória" : "Derrota") + ` por ${s.outcome.reason}`;
 }
-const sessionRow = s => h`<div class="session">${mini(s.fen, s.color || "white")}
-  <div><a href="#/s/${s.id}">${s.title}</a><div class="muted small">${status(s)}${s.accuracy != null ? `, precisão ${s.accuracy}%` : ""}${s.checkpoints ? `, ${s.checkpoints} checkpoint${s.checkpoints > 1 ? "s" : ""}` : ""}</div></div>
+const sessionRow = s => h`<div class="session">${mini(s.fen, s.view)}
+  <div><a href="#/s/${s.id}">${s.title}</a><div class="muted small">${status(s)}${s.accuracy != null ? `, precisão ${num(s.accuracy)}%` : ""}${s.checkpoints ? `, ${s.checkpoints} checkpoint${s.checkpoints > 1 ? "s" : ""}` : ""}</div></div>
   <span class="muted small when">${when(s.updated_at)}</span>
   <button class="quiet" data-delete="${s.id}" aria-label="Excluir ${s.title}">Excluir</button></div>`;
 
@@ -107,8 +117,8 @@ function form(title, body, ok) {
 }
 const ask = (title, text, ok) => form(title, h`<p>${text}</p>`, ok);
 const colorPicker = (value, random = true) => h`<fieldset class="choices compact"><legend>Você joga de</legend>
-  ${[["white", "Brancas", "wK"], ...(random ? [["random", "Sorteio", "wP"]] : []), ["black", "Pretas", "bK"]].map(([v, n, p]) =>
-    h`<label class="choice"><input type="radio" name="color" value="${v}" ${v === value ? "checked" : ""}><span>${n}</span></label>`)}</fieldset>`;
+  ${[["white", "Brancas", ["wK"]], ...(random ? [["random", "Sorteio", ["wK", "bK"]]] : []), ["black", "Pretas", ["bK"]]].map(([v, n, p]) =>
+    h`<label class="choice"><input type="radio" name="color" value="${v}" ${v === value ? "checked" : ""}>${p.map(c => h`<img src="${pieceUrl(c)}" alt="">`)}<span>${n}</span></label>`)}</fieldset>`;
 const botSelect = (bots, value) => h`<label>Adversário<select name="bot">${bots.map(b => h`<option value="${b.id}" ${b.id === value ? "selected" : ""}>${b.id}. ${b.name}, ${b.tag.toLowerCase()}</option>`)}</select></label>`;
 
 const start = guard(async body => { const s = await api("/sessions", body); location.hash = "#/s/" + s.id; });
@@ -129,16 +139,16 @@ async function home() {
       <section>
         <ol class="plan panel">
           ${step(pDone, "wQ", "Aquecer com problemas", `${t.puzzles} de ${t.puzzles_goal} hoje` + (st.mistakes_due ? `. Você tem ${st.mistakes_due} ${st.mistakes_due > 1 ? "erros seus" : "erro seu"} para rever.` : ""), "puzzles", "Resolver")}
-          ${step(t.opening, "wB", `Praticar: ${op.name}`, op.idea, "opening", "Praticar")}
-          ${step(t.game, "wP", `Jogar contra ${bot.name}`, `${bot.tag}. ${bot.about}`, "game", "Jogar")}
+          ${step(t.opening, op.color[0] + "B", `Praticar: ${op.name}`, `Você joga de ${COLOR[op.color]}. ${op.idea}`, "opening", "Praticar")}
+          ${step(t.game, "wP", `Jogar contra ${bot.name}`, `${bot.tag}. ${bot.about} A cor é sorteada.`, "game", "Jogar")}
         </ol>
         ${d.resume ? h`<h2>Continue de onde parou</h2><div class="list">${sessionRow(d.resume)}</div>` : ""}
       </section>
       <section class="panel"><div class="row between"><h2>Seu progresso</h2><a href="#/progresso">Ver detalhes</a></div><dl class="stats">
         <div><dt>Dias seguidos</dt><dd>${st.streak}</dd></div>
-        <div><dt>Precisão recente</dt><dd>${st.accuracy != null ? st.accuracy + "%" : "Sem dados"}</dd></div>
+        <div><dt>Precisão recente</dt><dd>${st.accuracy != null ? num(st.accuracy) + "%" : "Sem dados"}</dd></div>
         <div><dt>Partidas</dt><dd>${st.games}</dd><span class="muted small">${st.wins} V, ${st.draws} E, ${st.losses} D</span></div>
-        <div><dt>Problemas certos</dt><dd>${st.puzzles_solved}</dd><span class="muted small">de ${st.puzzles_tried} tentados</span></div>
+        <div><dt>Problemas certos de primeira</dt><dd>${st.puzzles_solved}</dd><span class="muted small">de ${st.puzzles_tried} tentados</span></div>
       </dl>
       <label class="small muted">Seu nível<select id="profile">${d.profiles.map(p => h`<option value="${p.id}" ${p.id === d.profile ? "selected" : ""}>${p.name}</option>`)}</select></label></section>
     </div>
@@ -177,7 +187,7 @@ async function playPage() {
 
 async function puzzlesPage() {
   const d = await api("/home"), due = d.stats.mistakes_due;
-  const levels = [[1, "Mate em 1", "Iniciante"], [2, "Ganhar material", "Casual"], [3, "Mate em 2 e combinações curtas", "Intermediário"], [4, "Mate em 3", "Avançado"]];
+  const levels = [[1, "Mate em 1", "Iniciante"], [2, "Ganhar material", "Casual"], [3, "Mate em 2", "Intermediário"], [4, "Mate em 3", "Avançado"]];
   put(main, h`<div class="page"><header><h1>Problemas</h1><p class="muted">Os que você erra voltam no dia seguinte. Os que acerta voltam cada vez mais espaçados.</p></header>
     <section class="panel"><h2>Meus erros</h2><p class="muted">${due ? `${due} ${due > 1 ? "posições das suas partidas prontas" : "posição das suas partidas pronta"} para rever.` : "Revise uma partida e os erros dela aparecem aqui como problemas."}</p>
       <div><button class="primary" id="mine" ${due ? "" : "disabled"}>Rever meus erros</button></div></section>
@@ -203,7 +213,7 @@ async function endgamesPage() {
   const d = await api("/home");
   put(main, h`<div class="page"><header><h1>Finais</h1><p class="muted">Você joga contra o Stockfish em força máxima, sem margem para lances soltos.</p></header>
     <div class="cards">${d.endgames.map(e => h`<article class="card">${mini(e.fen, e.color)}<div><h3>${e.name}</h3>
-      <p class="small muted">${LEVEL_NAMES[e.level]}. ${e.goal === "win" ? "Vença" : "Empate"} de ${e.color === "white" ? "brancas" : "pretas"}${e.done ? ". Concluído" : ""}</p><p class="small">${e.idea}</p>
+      <p class="small muted">${LEVEL_NAMES[e.level]}. ${e.goal === "win" ? "Vença" : "Empate"} jogando de ${COLOR[e.color]}${e.done ? ". Concluído" : ""}</p><p class="small">${e.idea}</p>
       <div class="row"><button class="${e.done ? "" : "primary"}" data-e="${e.id}">${e.done ? "Jogar de novo" : "Jogar"}</button></div></div></article>`)}</div></div>`);
   main.querySelectorAll("[data-e]").forEach(b => b.onclick = () => start({ kind: "endgame", ref: b.dataset.e }));
 }
@@ -233,7 +243,7 @@ async function historyPage(filter = "") {
 async function progressPage() {
   const p = await api("/progress"), today = new Date().toLocaleDateString("sv");
   const bars = (rows, unit) => { const max = unit ? 100 : Math.max(...rows.map(r => r.count)); return h`<div class="bars">${rows.map(r => { const v = unit ? r.value : r.count;
-    return h`<span>${r.name}</span><span class="track" title="${r.name}: ${v}${unit}${unit ? ` em ${r.count}` : ""}"><i class="fill-bar" style="width:${v / max * 100}%"></i></span><b>${v}${unit}</b>`; })}</div>`; };
+    return h`<span>${r.name}</span><span class="track" title="${r.name}: ${num(v)}${unit}${unit ? ` em ${r.count}` : ""}"><i class="fill-bar" style="width:${v / max * 100}%"></i></span><b>${num(v)}${unit}</b>`; })}</div>`; };
   const assess = (items, empty) => items.length ? h`<ul class="assess">${items.map((w, i) => h`<li><span>${w.text}</span>${w.go ? h`<a class="btn" href="#/${w.go}">Treinar</a>` : w.level || w.mine ? h`<button data-w="${i}">Treinar</button>` : ""}</li>`)}</ul>` : h`<p class="muted">${empty}</p>`;
   const record = (title, rows, first) => rows.length ? h`<section class="panel"><h2>${title}</h2><table><thead><tr><th>${first}</th><th class="num">V</th><th class="num">E</th><th class="num">D</th></tr></thead><tbody>
     ${rows.map(r => h`<tr><td>${r.name}${r.color ? h` <span class="muted small">${r.color === "white" ? "brancas" : "pretas"}</span>` : ""}</td><td class="num">${r.win}</td><td class="num">${r.draw}</td><td class="num">${r.loss}</td></tr>`)}</tbody></table></section>` : "";
@@ -242,7 +252,7 @@ async function progressPage() {
   const summary = d => {
     const n = d.win + d.draw + d.loss, parts = [];
     if (n) parts.push(`${n} partida${n > 1 ? "s" : ""} (${d.win} V, ${d.draw} E, ${d.loss} D)`, d.mistakes === 1 ? "1 erro sério" : `${d.mistakes} erros sérios`);
-    if (d.tried) parts.push(`${d.solved} de ${d.tried} problemas certos`);
+    if (d.tried) parts.push(`${d.solved} de ${d.tried} problemas certos de primeira`);
     if (d.studies.length) parts.push("estudou " + d.studies.join(", "));
     return parts.length ? parts.join("; ") + "." : "Nenhum treino registrado.";
   };
@@ -250,7 +260,7 @@ async function progressPage() {
     <div class="cols"><section class="panel"><h2>Pontos fortes</h2>${assess(p.strong, "Aparecem depois de algumas partidas e problemas.")}</section>
       <section class="panel" id="weak"><h2>A melhorar</h2>${assess(p.weak, "Ainda não há dados suficientes para apontar um padrão.")}</section></div>
     <section class="panel"><h2>Precisão por partida</h2>${p.trend.length > 1 ? h`<div id="trend"></div><details><summary class="small muted">Ver como tabela</summary><table><thead><tr><th>Data</th><th>Adversário</th><th>Resultado</th><th class="num">Erros sérios</th><th class="num">Precisão</th></tr></thead><tbody>
-      ${[...p.trend].reverse().map(g => h`<tr><td>${g.date.split("-").reverse().join("/")}</td><td><a href="#/s/${g.id}">${g.bot}</a></td><td>${RES[g.result]}</td><td class="num">${g.mistakes}</td><td class="num">${g.accuracy}%</td></tr>`)}</tbody></table></details>` : h`<p class="muted">Termine duas partidas com o treinador ligado, ou revise-as, para ver a evolução.</p>`}</section>
+      ${[...p.trend].reverse().map(g => h`<tr><td>${g.date.split("-").reverse().join("/")}</td><td><a href="#/s/${g.id}">${g.bot}</a></td><td>${RES[g.result]}</td><td class="num">${g.mistakes}</td><td class="num">${num(g.accuracy)}%</td></tr>`)}</tbody></table></details>` : h`<p class="muted">Termine duas partidas com o treinador ligado, ou revise-as, para ver a evolução.</p>`}</section>
     <div class="cols">${p.phases.length ? h`<section class="panel"><h2>Precisão por fase</h2>${bars(p.phases, "%")}</section>` : ""}
       ${p.themes.length ? h`<section class="panel"><h2>Acerto por tipo de problema</h2>${bars(p.themes, "%")}</section>` : ""}
       ${p.motifs.length ? h`<section class="panel"><h2>Tipos de erro mais comuns</h2>${bars(p.motifs, "")}</section>` : ""}
@@ -276,7 +286,7 @@ function trendChart(el, rows, RES) {
   svg.onpointermove = e => {
     const i = idx(e), r = rows[i]; dot(i);
     cur.setAttribute("x1", x(i)); cur.setAttribute("x2", x(i)); cur.setAttribute("visibility", "visible");
-    put(tip, h`<b>${r.accuracy}%</b>${r.bot}, ${RES[r.result]}, ${r.date.split("-").reverse().join("/")}`);
+    put(tip, h`<b>${num(r.accuracy)}%</b>${r.bot}, ${RES[r.result]}, ${r.date.split("-").reverse().join("/")}`);
     tip.hidden = false; tip.style.left = x(i) < 60 ? `calc(${x(i)}% + 10px)` : "auto"; tip.style.right = x(i) < 60 ? "auto" : `calc(${100 - x(i)}% + 10px)`;
   };
   svg.onpointerleave = () => { tip.hidden = true; cur.setAttribute("visibility", "hidden"); dot(end); };
@@ -407,8 +417,8 @@ class Screen {
   }
   explain() {
     return this.run(async () => {
-      const color = this.s.color || (this.fenAt(this.ply).includes(" w ") ? "white" : "black");
-      this.reading = await api("/explain", { fen: this.fenAt(this.ply), color });
+      const fen = this.fenAt(this.ply), color = this.s.color || turnOf(fen);
+      this.reading = { ...await api("/explain", { fen, color, you: !!this.s.color }), of: this.s.color ? "" : ` das ${COLOR[color]}` };
     });
   }
   undo() {
@@ -530,11 +540,12 @@ class Screen {
     const strip = color => {
       const me = color === "white" ? "w" : "b", them = me === "w" ? "b" : "w", diff = sum(me) - sum(them), taken = [];
       if (s.initial_fen === START) for (const p of "PNBRQ") for (let i = count[them][p] || 0; i < full[p]; i++) taken.push(h`<img src="${pieceUrl(them + p)}" alt="">`);
-      const versus = ["play", "endgame"].includes(s.kind);
-      const name = versus ? (color === s.color ? "Você" : bot?.name || "Adversário") : s.headers?.[color === "white" ? "White" : "Black"] || (color === "white" ? "Brancas" : "Pretas");
-      const img = versus && color !== s.color ? botImg(s.bot) : pieceUrl(me + "K");
-      return h`<img class="avatar" src="${img}" alt=""><strong>${name}</strong><span class="captured">${taken}</span>${diff > 0 && s.kind !== "puzzles" ? h`<span class="muted small">+${diff}</span>` : ""}
-        ${this.thinking && turn === color ? h`<span class="thinking">pensando...</span>` : ""}`;
+      const mine = s.kind === "puzzles" ? s.puzzle.color : s.color, versus = !!mine;
+      const name = versus ? (color === mine ? "Você" : bot?.name || "Adversário") : s.headers?.[color === "white" ? "White" : "Black"] || (color === "white" ? "Brancas" : "Pretas");
+      const img = bot && color !== mine ? botImg(s.bot, color) : pieceUrl(me + "K");
+      const waiting = versus && turn === mine && color === mine && Object.keys(this.board.pos.legal).length;
+      return h`<img class="avatar" src="${img}" alt=""><strong>${name}</strong>${versus ? h`<span class="muted small">${COLOR[color]}</span>` : ""}<span class="captured">${taken}</span>${diff > 0 && s.kind !== "puzzles" ? h`<span class="muted small">+${diff}</span>` : ""}
+        ${this.thinking && turn === color ? h`<span class="thinking">pensando...</span>` : waiting ? h`<span class="your-turn">Sua vez</span>` : ""}`;
     };
     put($("#top"), strip(other(this.orientation)));
     put($("#bottom"), strip(this.orientation));
@@ -551,8 +562,8 @@ class Screen {
     put(el, h`<div style="height:${Math.max(3, Math.min(97, pct))}%"></div><span class="${cp >= 0 ? "w" : "b"}">${text}</span>`);
   }
 
-  speech(head, text, extra) {
-    return h`<div class="block"><div class="speech"><img src="${COACH_IMG}" alt="Treinador"><div>${head ? h`<div class="verdict">${head}</div>` : ""}<p>${text}</p>${extra}</div></div></div>`;
+  speech(head, text, extra, img) {
+    return h`<div class="block"><div class="speech">${img ? h`<img src="${img}" alt="">` : h`<img class="coach" src="${COACH_IMG}" alt="Treinador">`}<div>${head ? h`<div class="verdict">${head}</div>` : ""}<p>${text}</p>${extra}</div></div></div>`;
   }
 
   coachBlock() {
@@ -562,7 +573,7 @@ class Screen {
     if (this.reading) {
       const r = this.reading, list = (items, cls) => h`<ul class="pc-list">${items.map(t => h`<li class="${cls}">${t}</li>`)}</ul>`;
       const calm = !r.pros.length && !r.cons.length && !r.threat ? "Nada se destaca ainda. Desenvolva as peças e proteja o rei." : "";
-      return this.speech(r.verdict, calm, h`${r.pros.length ? h`<strong class="small">Vantagens</strong>${list(r.pros, "pro")}` : ""}${r.cons.length ? h`<strong class="small">Problemas</strong>${list(r.cons, "con")}` : ""}
+      return this.speech(r.verdict, calm, h`${r.pros.length ? h`<strong class="small">Vantagens${r.of}</strong>${list(r.pros, "pro")}` : ""}${r.cons.length ? h`<strong class="small">Problemas${r.of}</strong>${list(r.cons, "con")}` : ""}
         ${r.threat ? h`<p style="margin-top:8px">${r.threat}</p>` : ""}${r.plan ? h`<p style="margin-top:8px">${r.plan}</p><p class="muted small">Sequência: ${r.line.join(" ")}</p>` : ""}`);
     }
     if (s.kind === "opening") {
@@ -579,10 +590,10 @@ class Screen {
     if (!mv.feedback) return this.coaching || this.busy ? this.speech(null, "Avaliando o lance...") : "";
     const f = mv.feedback, bad = BAD.includes(f.code), mine = !s.color || mv.color === s.color;
     // Textos falam com quem jogou; no lance do adversário mostramos só a classificação e a alternativa.
-    const text = mine || !bad ? f.text : `O adversário errou. Melhor era ${fig(f.best_san)}.`;
-    return this.speech(h`${tag(f.code)} ${fig(mv.san)}: ${f.label.toLowerCase()}`, text, h`
+    const text = mine || !bad ? f.text : `O adversário errou. Melhor era ${fig(f.best_san, mv.color)}.`;
+    return this.speech(h`${tag(f.code)} ${fig(mv.san, mv.color)}: ${f.label.toLowerCase()}`, text, h`
       ${mine && (f.pros.length || f.cons.length) ? h`<ul class="pc-list" style="margin-top:6px">${f.pros.map(t => h`<li class="pro">${t}</li>`)}${f.cons.map(t => h`<li class="con">${t}</li>`)}</ul>` : ""}
-      ${bad ? h`<p class="muted small" style="margin-top:6px">Linha melhor: ${f.best_line.map(fig).join(" ")}</p>` : ""}
+      ${bad ? h`<p class="muted small" style="margin-top:6px">Linha melhor: ${figs(f.best_line, mv.color)}</p>` : ""}
       ${bad && mine && s.color ? h`<div class="row" style="margin-top:8px"><button data-retry="${ply}">Tentar de novo</button></div>` : ""}`);
   }
 
@@ -595,7 +606,7 @@ class Screen {
       if (k % 2 === 0 || !i) cells.push(h`<span>${no + Math.floor(k / 2)}.</span>`);
       if (!i && first) cells.push(h`<span>...</span>`);
       const f = show && m.feedback;
-      cells.push(h`<button data-ply="${i + 1}" ${i + 1 === this.ply ? h`aria-current="true"` : ""}>${fig(m.san)}${f && (BAD.includes(f.code) || (s.summary && f.code === "best")) ? tag(f.code) : ""}${flags.has(i + 1) ? h`<span class="flag" title="Checkpoint">⚑</span>` : ""}${s.summary && m.eval ? h`<small>${m.eval.display}</small>` : ""}</button>`);
+      cells.push(h`<button data-ply="${i + 1}" ${i + 1 === this.ply ? h`aria-current="true"` : ""}>${fig(m.san, m.color)}${f && (BAD.includes(f.code) || (s.summary && f.code === "best")) ? tag(f.code) : ""}${flags.has(i + 1) ? h`<span class="flag" title="Checkpoint">⚑</span>` : ""}${s.summary && m.eval ? h`<small>${this.score(m.eval)}</small>` : ""}</button>`);
     });
     return h`<div class="moves">${cells}</div>`;
   }
@@ -615,16 +626,24 @@ class Screen {
     const versus = !!s.color, a = versus ? s.color : "white", b = other(a);
     const rows = Object.keys(LABELS).filter(c => r[a].counts[c] || r[b].counts[c]);
     return h`<div class="block">${r.advice ? h`<p>${r.advice}</p>` : ""}<div class="acc"><span class="muted small">Precisão</span><span class="n small">${versus ? "Você" : "Brancas"}</span><span class="n small">${versus ? "Adversário" : "Pretas"}</span>
-      <span></span><span class="n hero">${r[a].accuracy ?? "–"}</span><span class="n hero">${r[b].accuracy ?? "–"}</span>
+      <span></span><span class="n hero">${num(r[a].accuracy ?? "–")}</span><span class="n hero">${num(r[b].accuracy ?? "–")}</span>
       ${rows.map(c => h`<span class="lbl">${tag(c)} ${LABELS[c]}</span><span class="n">${r[a].counts[c]}</span><span class="n">${r[b].counts[c]}</span>`)}</div></div>
-      <div class="block"><h3>Chance de vitória das brancas</h3>${this.graph()}</div>`;
+      <div class="block"><h3>${versus ? "Sua chance de vitória" : "Chance de vitória das brancas"}</h3>${this.graph()}<p class="muted small">Nos lances, + é vantagem ${versus ? "sua" : "das brancas"} e − ${versus ? "do adversário" : "das pretas"}.</p></div>`;
+  }
+
+  // Avaliação do ponto de vista do usuário; na análise livre, das brancas.
+  score(e) {
+    if (this.s.color !== "black" || !e.value) return e.display.replace("-", "−");
+    if (e.type === "mate") return (e.value > 0 ? "−" : "") + "M" + Math.abs(e.value);
+    return (e.value > 0 ? "−" : "+") + Math.abs(e.value / 100).toFixed(2);
   }
 
   graph() {
-    const p = this.s.moves.map(m => 100 / (1 + Math.exp(-.00368208 * Math.max(-1000, Math.min(1000, m.eval.cp_equiv)))));
+    const flip = this.s.color === "black" ? -1 : 1;
+    const p = this.s.moves.map(m => 100 / (1 + Math.exp(-.00368208 * flip * Math.max(-1000, Math.min(1000, m.eval.cp_equiv)))));
     const x = i => p.length > 1 ? (i / (p.length - 1)) * 100 : 50, pts = p.map((v, i) => `${x(i).toFixed(2)},${(100 - v).toFixed(2)}`).join(" ");
     const at = this.ply ? x(this.ply - 1) : 0;
-    return h`<div class="graph"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Chance de vitória das brancas lance a lance; os valores estão na lista de lances">
+    return h`<div class="graph"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Chance de vitória lance a lance; os valores estão na lista de lances">
       <line x1="0" x2="100" y1="50" y2="50" stroke="#b5b0aa" stroke-width="1.5" stroke-dasharray="6 4" vector-effect="non-scaling-stroke"/>
       <polygon points="0,100 ${pts} 100,100" fill="#81b64c" opacity=".12"/><polyline points="${pts}" fill="none" stroke="#81b64c" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
       <line class="cur" x1="${at}" x2="${at}" y1="0" y2="100" stroke="#f1efec" stroke-width="1" vector-effect="non-scaling-stroke"/></svg><div class="tip" hidden></div></div>`;
@@ -638,7 +657,7 @@ class Screen {
     svg.onpointermove = e => {
       const i = idx(e), m = this.s.moves[i], x = n > 1 ? i / (n - 1) * 100 : 50;
       cur.setAttribute("x1", x); cur.setAttribute("x2", x);
-      tip.hidden = false; tip.textContent = `${m.eval.display}  ${Math.floor(i / 2) + 1}${m.color === "white" ? "." : "..."} ${fig(m.san)}`;
+      tip.hidden = false; put(tip, h`${this.score(m.eval)} ${Math.floor(i / 2) + 1}${m.color === "white" ? "." : "..."} ${fig(m.san, m.color)}`);
       tip.style.left = x < 50 ? x + 2 + "%" : "auto"; tip.style.right = x < 50 ? "auto" : 102 - x + "%";
     };
     svg.onpointerleave = () => { tip.hidden = true; cur.setAttribute("x1", home); cur.setAttribute("x2", home); };
@@ -649,8 +668,8 @@ class Screen {
     if (this.s.kind !== "analysis") return "";
     if (!this.info) return h`<div class="block"><p class="muted small">Analisando...</p></div>`;
     const a = this.info.analysis;
-    return h`<div class="block"><p class="muted small">${a.engine}${a.depth ? `, profundidade ${a.depth}` : ""}</p>${a.lines.map(l => h`<button class="line" data-uci="${l.pv_uci[0]}"><b>${l.score.display}</b><span>${l.pv_san.map(fig).join(" ")}</span></button>`)}
-      ${this.info.book.length ? h`<p class="small"><span class="muted">No livro:</span> ${this.info.book.map(b => `${fig(b.san)} ${Math.round(b.percent)}%`).join(", ")}</p>` : ""}</div>`;
+    return h`<div class="block"><p class="muted small">${a.engine}${a.depth ? `, profundidade ${a.depth}` : ""}. + é vantagem das brancas, − das pretas.</p>${a.lines.map(l => h`<button class="line" data-uci="${l.pv_uci[0]}"><b>${this.score(l.score)}</b><span>${figs(l.pv_san, turnOf(this.fenAt(this.ply)))}</span></button>`)}
+      ${this.info.book.length ? h`<p class="small"><span class="muted">No livro:</span> ${this.info.book.map(b => `${fig(b.san, turnOf(this.fenAt(this.ply)))} ${Math.round(b.percent)}%`).join(", ")}</p>` : ""}</div>`;
   }
 
   drawSide() {
@@ -720,19 +739,22 @@ class Screen {
 
   drawPuzzleSide(side) {
     const s = this.s, done = s.status === "finished", ok = s.results.filter(r => r.ok).length;
-    const dots = h`<div class="dots">${Array.from({ length: s.total }, (_, i) => { const r = s.results[i]; return h`<i class="${r ? (r.ok ? "ok" : "no") : ""} ${i === s.index && !done ? "now" : ""}" title="Problema ${i + 1}">${r ? (r.ok ? "✓" : "✕") : ""}</i>`; })}</div>`;
+    const dots = h`<div class="dots">${Array.from({ length: s.total }, (_, i) => { const r = s.results[i]; const [cls, icon, label] = !r ? ["", "", "a resolver"] : r.ok ? ["ok", "✓", "certo de primeira"] : r.how === "shown" ? ["no", "✕", "solução vista"] : ["help", "✓", "resolvido com ajuda ou depois de errar"];
+      return h`<i class="${cls} ${i === s.index && !done ? "now" : ""}" role="img" title="Problema ${i + 1}: ${label}" aria-label="Problema ${i + 1}: ${label}">${icon}</i>`; })}</div>`;
+    const helped = s.results.some(r => !r.ok && r.how !== "shown");
+    const legend = helped ? h`<p class="muted small">Amarelo: resolvido com dica ou depois de errar.</p>` : "";
     if (done) {
-      put(side, h`<header><h2>Sessão concluída</h2></header><div class="scroll"><div class="block"><p style="font-size:24px;font-weight:700">${ok} de ${s.total}</p>${dots}<p>${ok === s.total ? "Tudo certo de primeira. Tente um nível acima." : "Os que você errou voltam na próxima sessão deste tipo."}</p></div></div>
+      put(side, h`<header><h2>Sessão concluída</h2></header><div class="scroll"><div class="block"><p style="font-size:24px;font-weight:700">${ok} de ${s.total} de primeira</p>${dots}${legend}<p>${ok === s.total ? "Tudo certo de primeira. Tente um nível acima." : "Os outros voltam para revisão a partir de amanhã."}</p></div></div>
         <footer><button class="primary big" data-a="more" ${s.title.startsWith("Problemas") ? "" : "hidden"}>Mais ${s.total}</button><a class="btn" href="#/">Voltar ao início</a></footer>`);
       return;
     }
-    const turn = s.puzzle.color === "white" ? "Brancas jogam" : "Pretas jogam";
+    const turn = `Você joga de ${COLOR[s.puzzle.color]}`;
     const lead = s.puzzle.played ? `Na partida você jogou ${s.puzzle.played}. Encontre um lance melhor.` : "Encontre o melhor lance.";
-    const box = this.hint && !s.solved_current ? this.speech("Dica", this.hint.text) : this.note ? this.speech(h`${tag(this.note.code)} ${this.note.label}`, this.note.text) : this.speech(turn, lead);
-    put(side, h`<header><h2>${s.puzzle.theme}</h2><p class="muted small">Problema ${s.index + 1} de ${s.total}. ${turn}</p></header>
-      <div class="scroll">${box}<div class="block">${dots}</div></div>
+    const box = this.hint && !s.solved_current ? this.speech("Dica", this.hint.text) : this.note ? this.speech(h`${tag(this.note.code)} ${this.note.label}`, this.note.text) : this.speech(turn, lead, "", pieceUrl(s.puzzle.color === "white" ? "wK" : "bK"));
+    put(side, h`<header><h2>${s.puzzle.theme}</h2><p class="muted small">Problema ${s.index + 1} de ${s.total}</p></header>
+      <div class="scroll">${box}<div class="block">${dots}${legend}</div></div>
       <footer>${s.solved_current ? h`<button class="primary big" data-a="next">${s.index + 1 < s.total ? "Próximo" : "Ver resultado"}</button>` :
-        h`<div class="row fill"><button data-a="hint">${this.hint ? "Mostrar o lance" : "Dica"}</button><button data-a="reveal">Ver solução</button></div><p class="muted small">Com dica, o problema volta para revisão.</p>`}</footer>`);
+        h`<div class="row fill"><button data-a="hint">${this.hint ? "Mostrar o lance" : "Dica"}</button><button data-a="reveal">Ver solução</button></div><p class="muted small">Usar dica ou ver a solução traz o problema de volta amanhã.</p>`}</footer>`);
   }
 }
 

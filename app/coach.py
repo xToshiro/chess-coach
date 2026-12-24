@@ -15,7 +15,8 @@ NAMES = {
     chess.KING: ("o", "rei"),
 }
 VALUES = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QUEEN: 9, chess.KING: 0}
-FIGURINES = str.maketrans("KQRBN", "♚♛♜♝♞")
+WHITE_FIGURES = str.maketrans("KQRBN", "♔♕♖♗♘")
+BLACK_FIGURES = str.maketrans("KQRBN", "♚♛♜♝♞")
 
 LABELS = {
     "book": "Lance de livro",
@@ -29,9 +30,18 @@ LABELS = {
 BAD = ("inaccuracy", "mistake", "blunder")
 
 
-def fig(san: str) -> str:
-    """Notação com figuras: não depende do idioma (N/C, B/B, R/T...)."""
-    return san.translate(FIGURINES)
+def fig(san: str, color: chess.Color) -> str:
+    """Notação com figuras na cor de quem joga. A interface troca cada figura pela peça."""
+    return san.translate(WHITE_FIGURES if color else BLACK_FIGURES)
+
+
+def figs(sans: List[str], color: chess.Color) -> List[str]:
+    """Sequência de lances que começa por `color`."""
+    return [fig(san, color if i % 2 == 0 else not color) for i, san in enumerate(sans)]
+
+
+def plural(color: chess.Color) -> str:
+    return "brancas" if color else "pretas"
 
 
 def the(piece_type: int) -> str:
@@ -141,8 +151,12 @@ def judge(
     before: Dict[str, Any],
     after: Dict[str, Any],
     in_book: bool = False,
+    you: bool = True,
 ) -> Dict[str, Any]:
-    """Classifica e explica `move`, jogado em `board` (posição antes do lance)."""
+    """Classifica e explica `move`, jogado em `board` (posição antes do lance).
+
+    `you` diz se quem jogou é o usuário; na análise livre o texto cita a cor.
+    """
     color = board.turn
     best = chess.Move.from_uci(before["best_move"])
     loss = max(
@@ -176,13 +190,13 @@ def judge(
         code = "inaccuracy"
 
     motif = None
-    san, best_san = fig(board.san(move)), fig(board.san(best))
+    san, best_san = fig(board.san(move), color), fig(board.san(best), color)
     if code not in BAD:
         text = f"{san} {describe(board, move)}."
         if code == "good":
             text += f" {best_san} era um pouco mais preciso."
     else:
-        motif, text = _explain_bad(board, move, best, before, after, mate_after, mate_before, missed_mate)
+        motif, text = _explain_bad(board, move, best, before, after, mate_after, mate_before, missed_mate, you)
         text += f" Melhor era {best_san}, que {describe(board, best)}."
     after_board = board.copy(stack=False)
     after_board.push(move)
@@ -212,25 +226,27 @@ def _explain_bad(
     mate_after: Optional[int],
     mate_before: Optional[int],
     missed_mate: bool,
+    you: bool,
 ) -> Tuple[str, str]:
+    foe = "O adversário" if you else f"As {plural(not board.turn)}"
     if missed_mate:
-        return "missed_mate", f"Você tinha xeque-mate em {mate_before}."
+        return "missed_mate", f"{'Você tinha' if you else 'Havia'} xeque-mate em {mate_before}."
     if after["game_over"]:
-        return "draw", "A partida termina empatada, e você estava melhor."
+        return "draw", "A partida termina empatada, " + ("e você estava melhor." if you else "em posição melhor.")
     nxt = board.copy(stack=False)
     nxt.push(move)
-    reply = fig(after["lines"][0]["pv_san"][0])
+    reply = fig(after["lines"][0]["pv_san"][0], nxt.turn)
     if mate_after and mate_after < 0:
         return "allows_mate", f"Permite xeque-mate em {-mate_after}, começando com {reply}."
     gain, victim = capture_gain(nxt, after["lines"][0]["pv_uci"])
     already = VALUES[board.piece_type_at(move.to_square)] if board.piece_type_at(move.to_square) else 0
     if victim and gain - already >= 1:
-        return "hangs", f"Agora {reply} ganha {your(victim)}."
+        return "hangs", f"Agora {reply} ganha {your(victim) if you else the(victim)}."
     gain, victim = capture_gain(board, before["lines"][0]["pv_uci"])
     if victim and gain >= 1 and move != best:
-        return "missed_capture", f"Você podia ganhar {the(victim)} do adversário."
+        return "missed_capture", f"{'Você podia' if you else 'Dava para'} ganhar {the(victim)}."
     reply_text = describe(nxt, chess.Move.from_uci(after["lines"][0]["pv_uci"][0]))
-    return "positional", f"O adversário responde {reply}, que {reply_text}."
+    return "positional", f"{foe} {'responde' if you else 'respondem'} {reply}, que {reply_text}."
 
 
 def hint(board: chess.Board, analysis: Dict[str, Any], level: int) -> Dict[str, Any]:
@@ -239,7 +255,7 @@ def hint(board: chess.Board, analysis: Dict[str, Any], level: int) -> Dict[str, 
     piece = board.piece_type_at(best.from_square)
     if level >= 2:
         return {
-            "text": f"{fig(board.san(best))} {describe(board, best)}.",
+            "text": f"{fig(board.san(best), board.turn)} {describe(board, best)}.",
             "from": chess.square_name(best.from_square),
             "uci": best.uci(),
         }
@@ -337,7 +353,7 @@ def features(board: chess.Board, color: chess.Color) -> Tuple[Dict[str, str], Di
             if p.color == color:
                 cons[f"hang{sq}"] = text + "."
             else:
-                pros[f"hang{sq}"] = text + " (do adversário)."
+                pros[f"hang{sq}"] = text + " (pode ser capturada)." if verb == "atacada" else text + " (pode ser capturado)."
 
     my_pawns = board.pieces(chess.PAWN, color)
     their_pawns = board.pieces(chess.PAWN, enemy)
@@ -391,18 +407,20 @@ def features(board: chess.Board, color: chess.Color) -> Tuple[Dict[str, str], Di
 
 
 def explain_position(
-    board: chess.Board, analysis: Dict[str, Any], threat: Optional[Dict[str, Any]], color: chess.Color
+    board: chess.Board, analysis: Dict[str, Any], threat: Optional[Dict[str, Any]], color: chess.Color, you: bool = True
 ) -> Dict[str, Any]:
     pros, cons = features(board, color)
     pct = mover_win(analysis["score"]["cp_equiv"], color)
-    who = "Você está" if pct >= 50 else "O adversário está"
+    ahead = color if pct >= 50 else not color
+    who = ("Você está" if ahead == color else "O adversário está") if you else f"As {plural(ahead)} estão"
+    better = "melhor" if you else "melhores"
     lead = abs(pct - 50)
     if lead < 6:
         verdict = "A posição está equilibrada."
     elif lead < 18:
-        verdict = f"{who} um pouco melhor."
+        verdict = f"{who} um pouco {better}."
     elif lead < 35:
-        verdict = f"{who} claramente melhor."
+        verdict = f"{who} claramente {better}."
     else:
         verdict = f"{who} com vantagem decisiva."
     out: Dict[str, Any] = {
@@ -414,9 +432,12 @@ def explain_position(
         return out
     line = analysis["lines"][0]
     best = chess.Move.from_uci(line["pv_uci"][0])
-    subject = "Seu melhor plano" if board.turn == color else "O adversário deve jogar"
-    out["plan"] = f"{subject}: {fig(board.san(best))}, que {describe(board, best)}."
-    out["line"] = [fig(s) for s in line["pv_san"][:6]]
+    if you:
+        subject = "Seu melhor plano" if board.turn == color else "O adversário deve jogar"
+    else:
+        subject = f"Melhor plano das {plural(board.turn)}"
+    out["plan"] = f"{subject}: {fig(board.san(best), board.turn)}, que {describe(board, best)}."
+    out["line"] = figs(line["pv_san"][:6], board.turn)
     if threat and threat["lines"]:
         passed = board.copy(stack=False)
         passed.push(chess.Move.null())
@@ -424,7 +445,7 @@ def explain_position(
         gain, victim = capture_gain(passed, threat["lines"][0]["pv_uci"])
         mate = _mate_for(threat["score"], passed.turn)
         if (mate and mate > 0) or (victim and gain >= 1):
-            out["threat"] = f"Ameaça do adversário: {fig(passed.san(move))}, que {describe(passed, move)}." + (
+            out["threat"] = f"Ameaça {'do adversário' if you else 'das ' + plural(not color)}: {fig(passed.san(move), passed.turn)}, que {describe(passed, move)}." + (
                 f" Leva a mate em {mate}." if mate and mate > 1 else ""
             )
     return out
