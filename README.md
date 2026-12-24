@@ -16,6 +16,8 @@ Na primeira vez ele baixa as dependências e o [Stockfish 19](https://stockfishc
 
 - **Treino de hoje:** problemas, uma abertura e uma partida, ajustados ao seu nível.
 - **Jogar:** oito adversários, de quem está começando ao Stockfish em força máxima. O treinador comenta cada lance, dá dicas em dois passos e deixa voltar jogadas.
+- **Com um amigo:** partidas na mesma rede Wi-Fi. Seu amigo entra pelo navegador, sem instalar nada.
+- **Barra de avaliação:** mostra em tempo real quem está melhor. Dá para ligar e desligar durante a partida.
 - **Explicar:** vantagens, problemas, ameaças e plano da posição.
 - **Checkpoints e variantes:** marque um momento da partida e jogue outras continuações a partir dele. A original não muda.
 - **Revisão:** precisão, gráfico da partida e os momentos decisivos. Seus erros viram problemas.
@@ -25,6 +27,16 @@ Na primeira vez ele baixa as dependências e o [Stockfish 19](https://stockfishc
 - **Análise:** tabuleiro livre com o motor, importação de PGN e FEN.
 
 A precisão e a classificação dos lances são estimativas próprias, baseadas na avaliação do Stockfish. Elas não equivalem às notas de outros sites. O Elo dos adversários segue a escala do motor.
+
+## Jogar com um amigo
+
+1. Em **Jogar > Convidar amigo**, escolha a cor e crie o convite.
+2. Envie o link. Os dois precisam estar na mesma rede.
+3. Se o firewall do Windows perguntar, permita o acesso em **redes privadas**.
+
+Se o link não abrir no outro aparelho, confira se a rede não é de visitantes, porque muitas bloqueiam a conversa entre aparelhos. A partida fica no computador de quem convidou, que precisa continuar com o programa aberto. Durante o jogo não há dicas nem voltar lance. Depois, dá para revisar com o treinador.
+
+O acesso pela rede só existe enquanto a sala está aberta e mostra apenas a partida. A conexão não é criptografada, então use em redes em que você confia. Para escolher outro endereço, defina a variável `CHESS_COACH_LAN`.
 
 ## Livros de abertura (opcional)
 
@@ -54,6 +66,7 @@ python app/coach_cli.py fen "<FEN>"     # analisa uma posição
 | `app/server.py` | API e sessões |
 | `app/coach.py` | classificação e explicação dos lances |
 | `app/progress.py` | estatísticas e diário |
+| `app/lan.py` | partidas na rede local |
 | `app/engine.py` | Stockfish e adversários |
 | `app/content.py` | adversários, aberturas e finais |
 | `app/static/` | interface, sem etapa de build |

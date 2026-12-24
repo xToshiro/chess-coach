@@ -335,6 +335,9 @@ def phase(index: int, fen: str) -> str:
     return "final" if pieces <= 6 else "abertura" if index < 20 else "meio-jogo"
 
 
+NEXT_LEVEL = "Experimente um adversário um nível acima."
+
+
 def _advice(moves: List[Dict[str, Any]], color: str) -> str:
     phases = {"abertura": 0.0, "meio-jogo": 0.0, "final": 0.0}
     serious = 0
@@ -345,7 +348,7 @@ def _advice(moves: List[Dict[str, Any]], color: str) -> str:
         phases[phase(i, m["fen"])] += fb["loss"]
         serious += fb["code"] in ("mistake", "blunder")
     if serious == 0:
-        return "Partida sólida, sem erros sérios. Experimente um adversário um nível acima."
+        return "Partida sólida, sem erros sérios. " + NEXT_LEVEL
     worst = max(phases, key=lambda p: phases[p])
     tip = {
         "abertura": "Pratique uma linha em Aberturas para sair jogando com segurança.",

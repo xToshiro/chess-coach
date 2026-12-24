@@ -1,35 +1,12 @@
 import { Board, parseFen, pieceUrl } from "./board.js";
+import { $, COLOR, evalBar, fig, figs, h, main, material, moveSound, num, other, prefs, put, sound, toast, turnOf, wait } from "./ui.js";
 
-const main = document.getElementById("main"), dialog = document.getElementById("dialog");
+const dialog = document.getElementById("dialog");
 const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 const TAGS = { book: "≡", best: "★", excellent: "!", good: "✓", inaccuracy: "?!", mistake: "?", blunder: "??" };
 const LABELS = { best: "Melhor lance", excellent: "Excelente", good: "Bom", book: "De livro", inaccuracy: "Imprecisão", mistake: "Erro", blunder: "Erro grave" };
 const BAD = ["inaccuracy", "mistake", "blunder"];
 const COACH_IMG = "/static/coach.svg";
-const other = c => (c === "white" ? "black" : "white");
-const FIGURES = "♔♕♖♗♘♚♛♜♝♞", FIGURE_NAMES = ["rei", "dama", "torre", "bispo", "cavalo"];
-// Símbolo da peça na cor de quem jogou; esc() o troca pela imagem da peça.
-const fig = (san, color) => san.replace(/[KQRBN]/g, c => FIGURES["KQRBN".indexOf(c) + (color === "white" ? 0 : 5)]);
-const figs = (sans, color) => sans.map((san, i) => fig(san, i % 2 ? other(color) : color)).join(" ");
-const COLOR = { white: "brancas", black: "pretas" };
-const turnOf = fen => (fen.includes(" w ") ? "white" : "black");
-const num = v => String(v).replace(".", ",");
-const wait = ms => new Promise(r => setTimeout(r, ms));
-const prefs = {
-  get: (k, d) => { try { return JSON.parse(localStorage.getItem("cc." + k)) ?? d; } catch { return d; } },
-  set: (k, v) => localStorage.setItem("cc." + k, JSON.stringify(v)),
-};
-
-// Template que escapa tudo, menos o que já é HTML nosso.
-class Safe { constructor(s) { this.s = s; } toString() { return this.s; } }
-const esc = v => v instanceof Safe ? v.s : Array.isArray(v) ? v.map(esc).join("") : v == null || v === false ? "" :
-  String(v).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`).replace(/[♔-♞]/g, c => {
-    const i = FIGURES.indexOf(c);
-    return i < 0 ? c : `<img class="fig" src="/pieces/${i < 5 ? "w" : "b"}${"KQRBN"[i % 5]}.svg" alt="${FIGURE_NAMES[i % 5]} ">`;
-  });
-const h = (s, ...v) => new Safe(s.reduce((a, t, i) => a + esc(v[i - 1]) + t));
-const $ = (sel, root = main) => root.querySelector(sel);
-const put = (el, html) => { el.innerHTML = esc(html); };
 
 async function api(path, body, method) {
   let res;
@@ -45,31 +22,7 @@ async function api(path, body, method) {
   return data;
 }
 
-let toastTimer;
-function toast(msg) {
-  const t = document.getElementById("toast");
-  t.textContent = msg; t.classList.add("on");
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("on"), 3500);
-}
 const guard = fn => async (...a) => { try { return await fn(...a); } catch (e) { toast(e.message); } };
-
-// --- Sons -----------------------------------------------------------------------
-const soundBox = document.getElementById("sound");
-soundBox.checked = prefs.get("sound", true);
-soundBox.onchange = () => prefs.set("sound", soundBox.checked);
-let audio;
-function sound(kind) {
-  if (!soundBox.checked) return;
-  audio ||= new AudioContext();
-  const tones = { move: [[210, 0]], capture: [[150, 0], [110, .03]], check: [[420, 0], [560, .07]], good: [[520, 0], [780, .09]], bad: [[190, 0], [140, .1]] }[kind];
-  for (const [f, at] of tones) {
-    const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + at;
-    o.type = "triangle"; o.frequency.value = f;
-    g.gain.setValueAtTime(.22, t); g.gain.exponentialRampToValueAtTime(.001, t + .11);
-    o.connect(g).connect(audio.destination); o.start(t); o.stop(t + .12);
-  }
-}
-const moveSound = san => sound(/[+#]/.test(san) ? "check" : san.includes("x") ? "capture" : "move");
 
 // --- Peças da interface ----------------------------------------------------------
 function mini(fen, color = "white") {
@@ -173,16 +126,33 @@ function welcome(d) {
 async function playPage() {
   const d = await api("/home");
   put(main, h`<form class="page"><header><h1>Nova partida</h1><p class="muted">A partida é salva a cada lance. Você pode sair e continuar depois.</p></header>
+    <section class="panel row between"><div><h2>Jogar com um amigo</h2><p class="muted small">Pelo navegador do celular ou computador dele, na mesma rede Wi-Fi.</p></div><button type="button" id="friend">Convidar amigo</button></section>
     <fieldset class="choices"><legend>Adversário</legend>${d.bots.map(b => h`<label class="choice"><input type="radio" name="bot" value="${b.id}" ${b.id === d.suggest.bot ? "checked" : ""}>
       <img src="${botImg(b.id)}" alt=""><span><strong>${b.name}</strong><span class="small">${b.tag}${b.id === d.suggest.bot ? ", sugerido" : ""}</span><br><span class="muted small">${b.about}</span></span></label>`)}</fieldset>
     ${colorPicker("random")}
     <label><input type="checkbox" name="coach" checked> Treinador comenta cada lance durante a partida</label>
+    <label><input type="checkbox" name="bar" ${prefs.get("eval", false) ? "checked" : ""}> Mostrar em tempo real a barra de quem está melhor</label>
     <div style="max-width:420px"><button class="primary big">Jogar</button></div></form>`);
+  $("#friend").onclick = guard(inviteFriend);
   $("form").onsubmit = e => {
     e.preventDefault();
     const f = new FormData(e.target);
+    prefs.set("eval", f.has("bar"));
     start({ kind: "play", bot: +f.get("bot"), color: f.get("color"), coach: f.has("coach") });
   };
+}
+
+async function inviteFriend() {
+  const { addresses } = await api("/friend/addresses");
+  if (!addresses.length) return toast("Não encontrei uma rede local. Conecte o computador ao Wi-Fi e tente de novo.");
+  const f = await form("Jogar com um amigo", h`<label>Seu nome<input type="text" name="name" maxlength="24" value="${prefs.get("name", "")}" placeholder="Como seu amigo vai ver você"></label>
+    ${colorPicker("random")}<label><input type="checkbox" name="bar"> Mostrar a barra de avaliação para os dois</label>
+    ${addresses.length > 1 ? h`<label>Endereço na rede<select name="address">${addresses.map((a, i) => h`<option value="${a}">${a}${i ? "" : " (recomendado)"}</option>`)}</select></label>` : ""}
+    <p class="muted small">Enquanto o convite estiver aberto, quem estiver na sua rede e tiver o código pode entrar na partida. O resto do programa continua fechado.</p>`, "Criar convite");
+  if (!f) return;
+  prefs.set("name", f.name);
+  const s = await api("/friend", { name: f.name, color: f.color, eval_bar: !!f.bar, address: f.address });
+  location.hash = "#/s/" + s.id;
 }
 
 async function puzzlesPage() {
@@ -230,7 +200,7 @@ async function analysisPage() {
   $("#fen").onsubmit = e => { e.preventDefault(); const fen = $("[name=fen]").value.trim(); if (fen) start({ kind: "analysis", fen }); else toast("Cole o FEN primeiro."); };
 }
 
-const KINDS = { play: "Partidas", puzzles: "Problemas", opening: "Aberturas", endgame: "Finais", analysis: "Análises" };
+const KINDS = { play: "Partidas", friend: "Com amigos", puzzles: "Problemas", opening: "Aberturas", endgame: "Finais", analysis: "Análises" };
 async function historyPage(filter = "") {
   const all = await api("/sessions"), list = all.filter(s => !filter || s.kind === filter);
   put(main, h`<div class="page"><header><h1>Histórico</h1></header>
@@ -301,12 +271,13 @@ class Screen {
     this.s = s; this.bots = bots; this.alive = true; this.busy = false;
     this.ply = s.moves.length;
     this.orientation = s.kind === "puzzles" ? s.puzzle.color : s.color || "white";
-    this.note = null; this.hint = null; this.arrows = []; this.info = null;
+    this.note = null; this.hint = null; this.arrows = []; this.info = null; this.evals = {}; this.room = null;
     put(main, h`<div class="play"><div class="board-col"><div class="strip" id="top"></div><div class="evalbar" id="eval" hidden></div><div class="board" id="board" role="application"></div><div class="strip" id="bottom"></div></div><aside class="side" id="side"></aside></div>`);
     this.board = new Board($("#board"), uci => this.userMove(uci));
     this.draw();
     if (s.kind === "puzzles") return;
     if (s.kind === "analysis") this.engineLines();
+    else if (s.kind === "friend") this.watchFriend();
     else this.opponent().then(() => this.coachPending());
   }
 
@@ -350,9 +321,52 @@ class Screen {
     this.s.kind === "analysis" ? this.engineLines() : this.coachPending();
   }
 
+  // --- Partida com um amigo ---
+  async watchFriend() {
+    while (this.alive) {
+      try {
+        const r = await api("/friend/" + this.s.id);
+        if (!this.alive) return;
+        const news = JSON.stringify(r) !== JSON.stringify(this.room), seat = !!r.guest !== !!this.room?.guest;
+        if (!this.busy) {
+          this.room = r;
+          if (r.plies !== this.s.moves.length || r.status !== this.s.status) {
+            const n = this.s.moves.length, follow = this.atEnd;
+            this.s = await api("/sessions/" + this.s.id);
+            if (follow) this.ply = this.s.moves.length;
+            if (this.s.moves.length > n) moveSound(this.s.moves.at(-1).san);
+            this.draw();
+          } else if (seat) { if (r.guest) { sound("good"); this.s = await api("/sessions/" + this.s.id); } this.draw(); }
+          else if (news) { this.drawStrips(this.fenAt(this.ply), turnOf(this.fenAt(this.ply))); this.drawSide(); }
+        }
+        if (!r.open && r.status !== "active") return;
+      } catch { /* tenta de novo no próximo ciclo */ }
+      await wait(1000);
+    }
+  }
+  friendBlock() {
+    const s = this.s, r = this.room, foe = s.names.guest;
+    if (!r) return "";
+    if (s.status !== "active") return r.open && r.guest ? h`<div class="block"><p class="small muted">${foe} continua na sala. Dá para pedir revanche.</p><div class="row"><button data-a="close">Fechar sala</button></div></div>` : "";
+    if (!r.open) return h`<div class="block"><h3>Convite fechado</h3><p>Abra um novo convite para continuar a partida de onde parou.</p><div class="row"><button class="primary" data-a="invite">Abrir convite</button></div></div>`;
+    if (!r.guest) return h`<div class="block"><h3>Convide seu amigo</h3><p>Envie este link. Ele abre no navegador do celular ou do computador, sem instalar nada.</p>
+      <input type="text" id="link" readonly value="${r.url}" aria-label="Link do convite"><div class="row"><button class="primary" data-a="copy">Copiar link</button></div>
+      <p class="muted small">Os dois precisam estar na mesma rede Wi-Fi. Se o Windows perguntar, permita o acesso em redes privadas.</p><p class="muted small">Esperando alguém entrar...</p></div>`;
+    return h`${r.draw === other(s.color) ? h`<div class="block"><p><strong>${foe} propõe empate.</strong> Se não quiser, continue jogando.</p><div class="row"><button class="primary" data-a="draw">Aceitar empate</button></div></div>` : ""}
+      ${r.draw === s.color ? h`<div class="block"><p>Você propôs empate. Esperando ${foe} responder.</p></div>` : ""}
+      ${!r.online ? h`<div class="block"><p>${foe} saiu da página. A partida espera a volta.</p><p class="muted small">O mesmo aparelho volta sozinho ao abrir o link. Em outro aparelho, use um novo convite.</p><div class="row"><button data-a="invite">Novo convite</button></div></div>` : ""}`;
+  }
+  invite() {
+    return this.run(async () => { this.s = await api("/friend", { session: this.s.id }); this.room = await api("/friend/" + this.s.id); });
+  }
+  async copyLink() {
+    try { await navigator.clipboard.writeText(this.room.url); toast("Link copiado."); }
+    catch { $("#link").select(); toast("Selecionei o link. Use Ctrl+C para copiar."); }
+  }
+
   async opponent(inRun) {
     const s = this.s;
-    if (s.kind === "analysis" || s.status !== "active" || s.position.turn === s.color) return;
+    if (["analysis", "friend"].includes(s.kind) || s.status !== "active" || s.position.turn === s.color) return;
     const go = async () => {
       this.thinking = true; this.draw();
       try {
@@ -540,7 +554,7 @@ class Screen {
     let legal = {};
     if (puzzle) legal = s.solved_current || s.status !== "active" ? {} : s.position.legal;
     else if (this.busy || this.thinking) legal = {};
-    else if (this.atEnd) legal = s.kind === "analysis" || (s.status === "active" && turn === s.color) ? s.position.legal : {};
+    else if (this.atEnd) legal = s.kind === "analysis" || (s.status === "active" && turn === s.color && (s.kind !== "friend" || this.room?.guest)) ? s.position.legal : {};
     else if (s.kind === "analysis" && this.info) legal = this.info.position.legal;
     if (this.busy && puzzle) legal = {};
     let arrows = [...this.arrows];
@@ -556,38 +570,47 @@ class Screen {
       label: `Vez das ${turn === "white" ? "brancas" : "pretas"}.` + (m ? ` Último lance: ${m.san}.` : ""),
     });
     this.drawStrips(fen, turn);
-    this.drawEval(m);
+    this.drawEval();
     this.drawSide();
   }
 
   drawStrips(fen, turn) {
-    const s = this.s, bot = this.bots.find(b => b.id === s.bot), full = { P: 8, N: 2, B: 2, R: 2, Q: 1 }, val = { P: 1, N: 3, B: 3, R: 5, Q: 9 };
-    const count = { w: {}, b: {} };
-    for (const c of Object.values(parseFen(fen))) count[c[0]][c[1]] = (count[c[0]][c[1]] || 0) + 1;
-    const sum = c => Object.entries(val).reduce((a, [p, v]) => a + v * (count[c][p] || 0), 0);
+    const s = this.s, bot = this.bots.find(b => b.id === s.bot);
     const strip = color => {
-      const me = color === "white" ? "w" : "b", them = me === "w" ? "b" : "w", diff = sum(me) - sum(them), taken = [];
-      if (s.initial_fen === START) for (const p of "PNBRQ") for (let i = count[them][p] || 0; i < full[p]; i++) taken.push(h`<img src="${pieceUrl(them + p)}" alt="">`);
+      const me = color[0], { taken, diff } = material(fen, color);
       const mine = s.kind === "puzzles" ? s.puzzle.color : s.color, versus = !!mine;
-      const name = versus ? (color === mine ? "Você" : bot?.name || "Adversário") : s.headers?.[color === "white" ? "White" : "Black"] || (color === "white" ? "Brancas" : "Pretas");
+      const name = versus ? (color === mine ? "Você" : bot?.name || s.names?.guest || "Adversário") : s.headers?.[color === "white" ? "White" : "Black"] || (color === "white" ? "Brancas" : "Pretas");
       const img = bot && color !== mine ? botImg(s.bot, color) : pieceUrl(me + "K");
       const waiting = versus && turn === mine && color === mine && Object.keys(this.board.pos.legal).length;
-      return h`<img class="avatar" src="${img}" alt=""><strong>${name}</strong>${versus ? h`<span class="muted small">${COLOR[color]}</span>` : ""}<span class="captured">${taken}</span>${diff > 0 && s.kind !== "puzzles" ? h`<span class="muted small">+${diff}</span>` : ""}
-        ${this.thinking && turn === color ? h`<span class="thinking">pensando...</span>` : waiting ? h`<span class="your-turn">Sua vez</span>` : ""}`;
+      return h`<img class="avatar" src="${img}" alt=""><strong>${name}</strong>${versus ? h`<span class="muted small">${COLOR[color]}</span>` : ""}<span class="captured">${s.initial_fen === START ? taken : ""}</span>${diff > 0 && s.kind !== "puzzles" ? h`<span class="muted small">+${diff}</span>` : ""}
+        ${this.thinking && turn === color ? h`<span class="thinking">pensando...</span>` : s.kind === "friend" && s.status === "active" && color !== mine && this.room?.guest && turn === color ? h`<span class="thinking">${this.room.online ? "jogando..." : "fora da página"}</span>` : waiting ? h`<span class="your-turn">Sua vez</span>` : ""}`;
     };
     put($("#top"), strip(other(this.orientation)));
     put($("#bottom"), strip(this.orientation));
   }
 
-  drawEval(m) {
-    const s = this.s, el = $("#eval"), score = s.kind === "analysis" ? this.info?.analysis.score || m?.eval : m?.eval;
-    const show = s.kind === "analysis" || s.summary || (s.kind === "play" && s.coach && prefs.get("eval", false));
-    el.hidden = !show;
-    if (!show || (!score && this.ply)) return;
-    const cp = score?.cp_equiv ?? 20, pct = 100 / (1 + Math.exp(-.00368208 * cp));
-    el.classList.toggle("flip", this.orientation === "black");
-    const text = !score ? "" : score.type === "mate" ? score.display.replace("-", "") : Math.abs(cp / 100).toFixed(1);
-    put(el, h`<div style="height:${Math.max(3, Math.min(97, pct))}%"></div><span class="${cp >= 0 ? "w" : "b"}">${text}</span>`);
+  // Barra: sempre na análise e na revisão; durante a partida, só se estiver ligada.
+  get barOn() {
+    const s = this.s;
+    if (s.kind === "analysis" || s.summary) return true;
+    if (s.kind === "friend") return s.status === "active" && s.eval_bar;
+    return ["play", "endgame"].includes(s.kind) && prefs.get("eval", false);
+  }
+  drawEval() {
+    const el = $("#eval"), m = this.ply ? this.s.moves?.[this.ply - 1] : null, on = this.barOn;
+    el.hidden = !on;
+    if (!on) return;
+    const analysis = this.s.kind === "analysis", fen = this.fenAt(this.ply);
+    const score = (analysis && this.info?.analysis.score) || m?.eval || this.evals[fen];
+    if (score || !el.firstChild) evalBar(el, score, this.orientation);
+    else el.classList.toggle("flip", this.orientation === "black");
+    if (!score && !analysis) this.quickEval(fen, this.ply);
+  }
+  async quickEval(fen, ply) {
+    if (this.evalReq === fen) return;
+    this.evalReq = fen;
+    try { this.evals[fen] = await api(`/sessions/${this.s.id}/eval/${ply}`); } catch { return; /* o lance foi desfeito */ }
+    if (this.alive) this.drawEval();
   }
 
   speech(head, text, extra, img) {
@@ -713,6 +736,10 @@ class Screen {
       analyse: () => this.analyseFrom(this.ply), review: () => this.review(), mistake: () => this.nextMistake(), replay: () => this.run(() => this.showRefutation()), skip: () => { if (this.demo) this.demo.skip = true; }, reveal: () => this.reveal(), next: () => this.next(),
       first: () => this.go(0), prev: () => this.go(this.ply - 1), fwd: () => this.go(this.ply + 1), last: () => this.go(s.moves.length),
       eval: () => { prefs.set("eval", !prefs.get("eval", false)); this.draw(); },
+      invite: () => this.invite(), copy: () => this.copyLink(),
+      draw: () => this.run(async () => { this.s = await api(`/friend/${s.id}/draw`, {}); this.room = await api("/friend/" + s.id); }),
+      close: () => this.run(async () => { await api("/friend", null, "DELETE"); this.room = null; }),
+      rematch: () => this.run(async () => { const n = await api(`/friend/${s.id}/rematch`, {}); location.hash = "#/s/" + n.id; }),
       train: () => start({ kind: "puzzles", source: "mine", count: 10, game: s.id }),
       again: () => start(s.kind === "play" ? { kind: "play", bot: s.bot, color: other(s.color), coach: s.coach } : { kind: s.kind, ref: s.ref }),
       practice: () => start({ kind: "opening", ref: s.ref, guided: false }),
@@ -739,6 +766,7 @@ class Screen {
 
   drawGameSide(side) {
     const s = this.s, active = s.status === "active", versus = ["play", "endgame"].includes(s.kind), n = s.moves.length;
+    const friend = s.kind === "friend", bar = h`<button data-a="eval" aria-pressed="${prefs.get("eval", false)}">${prefs.get("eval", false) ? "Ocultar barra" : "Mostrar barra"}</button>`;
     const myTurn = active && this.atEnd && !this.busy && s.position.turn === s.color;
     const mine = s.moves.some(m => m.color === s.color);
     const mistakes = s.summary && s.color ? s.summary[s.color].counts.mistake + s.summary[s.color].counts.blunder : 0;
@@ -748,8 +776,11 @@ class Screen {
       foot = s.kind === "opening"
         ? h`<div class="row fill">${s.guided ? h`<button class="primary" data-a="practice">Praticar de memória</button>` : h`<button data-a="again">Repetir</button>`}<button class="${s.guided ? "" : "primary"}" data-a="branch">Continuar jogando</button></div>`
         : h`${!s.summary && n ? h`<button class="primary big" data-a="review" ${this.busy ? "disabled" : ""}>Revisar partida</button>` : ""}
-          <div class="row fill">${s.summary ? h`<button class="primary" data-a="mistake">Próximo erro</button>` : ""}${mistakes && s.kind === "play" ? h`<button data-a="train">Treinar erros</button>` : ""}<button data-a="again">${s.kind === "play" ? "Revanche" : "Tentar de novo"}</button></div>
+          <div class="row fill">${s.summary ? h`<button class="primary" data-a="mistake">Próximo erro</button>` : ""}${mistakes && ["play", "friend"].includes(s.kind) ? h`<button data-a="train">Treinar erros</button>` : ""}${friend ? (this.room?.guest ? h`<button data-a="rematch">Revanche</button>` : "") : h`<button data-a="again">${s.kind === "play" ? "Revanche" : "Tentar de novo"}</button>`}</div>
           <div class="row fill"><button data-a="flag">⚑ Checkpoint</button><button data-a="branch">Jogar daqui</button><button data-a="explain">Explicar</button></div>`;
+    } else if (friend) {
+      foot = h`${this.atEnd ? "" : h`<button class="primary" data-a="last">Voltar à posição atual</button>`}
+        <div class="row fill"><button data-a="draw" ${this.room?.guest && !this.room.draw ? "" : "disabled"}>Propor empate</button><button data-a="resign">Desistir</button></div>`;
     } else if (!this.atEnd && s.kind !== "analysis") {
       foot = h`<div class="row fill"><button data-a="flag">⚑ Checkpoint</button><button data-a="branch">Jogar daqui</button><button data-a="explain">Explicar</button></div><button class="primary" data-a="last">Voltar à posição atual</button>`;
     } else if (s.kind === "analysis") {
@@ -757,12 +788,12 @@ class Screen {
         ${n ? h`<div class="row fill">${s.summary ? h`<button class="primary" data-a="mistake">Próximo erro</button>` : h`<button class="primary" data-a="review" ${this.busy ? "disabled" : ""}>Revisar partida</button>`}<button data-a="undo" ${this.atEnd ? "" : "disabled"}>Voltar lance</button></div>` : ""}`;
     } else if (versus) {
       foot = h`<div class="row fill"><button data-a="hint" ${myTurn ? "" : "disabled"}>Dica</button><button data-a="explain" ${this.busy ? "disabled" : ""}>Explicar</button><button data-a="undo" ${mine && !this.busy ? "" : "disabled"}>Voltar lance</button></div>
-        <div class="row fill"><button data-a="flag">⚑ Checkpoint</button><button data-a="resign" ${this.busy ? "disabled" : ""}>Desistir</button></div>`;
+        <div class="row fill"><button data-a="flag">⚑ Checkpoint</button>${bar}<button data-a="resign" ${this.busy ? "disabled" : ""}>Desistir</button></div>`;
     }
     put(side, h`<header><h2>${s.title}</h2>${sub ? h`<p class="muted small">${sub}</p>` : ""}</header>
-      <div class="scroll">${this.coachBlock()}${this.linesBlock()}${this.reviewBlock()}${this.movesBlock()}${this.checkpointsBlock()}</div>
+      <div class="scroll">${friend ? this.friendBlock() : ""}${this.coachBlock()}${this.linesBlock()}${this.reviewBlock()}${this.movesBlock()}${this.checkpointsBlock()}</div>
       <footer><div class="row fill nav-moves"><button data-a="first" aria-label="Início">⏮</button><button data-a="prev" aria-label="Lance anterior">◀</button><button data-a="fwd" aria-label="Próximo lance">▶</button><button data-a="last" aria-label="Fim">⏭</button><button data-a="flip" aria-label="Girar tabuleiro">⇅</button></div>${foot}
-      <div class="row between small">${s.kind === "play" && s.coach && active ? h`<button class="quiet small" data-a="eval">${prefs.get("eval", false) ? "Ocultar" : "Mostrar"} avaliação</button>` : h`<span></span>`}${n ? h`<a href="/api/sessions/${s.id}/pgn" download>Baixar PGN</a>` : ""}</div></footer>`);
+      <div class="row between small"><span></span>${n ? h`<a href="/api/sessions/${s.id}/pgn" download>Baixar PGN</a>` : ""}</div></footer>`);
   }
 
   drawPuzzleSide(side) {

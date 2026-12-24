@@ -3,16 +3,20 @@ import json
 import os
 import tempfile
 import unittest
+import urllib.error
+import urllib.request
 
+os.environ["CHESS_COACH_LAN"] = "127.0.0.1"
 os.environ["CHESS_COACH_DATA"] = tempfile.mkdtemp()
 
 import chess  # noqa: E402
 from fastapi import HTTPException  # noqa: E402
 
-from app import coach, content, server as srv, store  # noqa: E402
+from app import coach, content, lan, server as srv, store  # noqa: E402
 
 
 def tearDownModule():
+    srv.close_room()
     srv.engine_mgr.close()
 
 
@@ -231,6 +235,97 @@ class TrainingTest(unittest.TestCase):
     def test_session_id_cannot_escape_the_folder(self):
         with self.assertRaises(KeyError):
             store.load_session("../training")
+
+
+class FriendTest(unittest.TestCase):
+    """O convidado usa o servidor da rede de verdade, em 127.0.0.1."""
+
+    def setUp(self):
+        self.s = srv.api_friend(srv.FriendRequest(name="Ana", color="white"))
+        self.sid, self.token = self.s["id"], ""
+
+    def tearDown(self):
+        srv.close_room()
+
+    def guest(self, path, body=None):
+        req = urllib.request.Request(
+            srv.ROOM.url.split("#")[0] + path,
+            data=None if body is None else json.dumps(body).encode(),
+            headers={"X-Guest": self.token, "Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as res:
+                return res.status, json.loads(res.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read() or b"{}")
+
+    def join(self, name="Bia"):
+        self.token = self.guest("api/join", {"code": srv.ROOM.code, "name": name})[1]["token"]
+
+    def refused(self, code, fn, *args):
+        with self.assertRaises(HTTPException) as e:
+            fn(*args)
+        self.assertEqual(e.exception.status_code, code)
+
+    def test_full_game_and_rematch(self):
+        self.refused(409, move, self.s, "f2f3")  # ainda sem convidado
+        self.join()
+        s = move(self.s, "f2f3")
+        self.assertEqual(s["title"], "Partida com Bia")
+        self.refused(409, move, s, "e7e5")
+        self.assertEqual(self.guest("api/state")[1]["position"]["turn"], "black")
+        self.assertEqual(self.guest("api/move", {"uci": "e7e5", "ply": 1})[0], 200)
+        self.assertEqual(self.guest("api/move", {"uci": "d2d4", "ply": 2})[0], 409)
+        move(srv.api_session(self.sid), "g2g4")
+        end = self.guest("api/move", {"uci": "d8h4", "ply": 3})[1]
+        self.assertEqual((end["status"], end["outcome"]["winner"]), ("finished", "black"))
+        self.assertIn('[Black "Bia"]', srv.pgn_of(store.load_session(self.sid)))
+        again = srv.api_friend_rematch(self.sid)
+        state = self.guest("api/state")[1]
+        self.assertEqual((again["color"], state["id"], state["color"]), ("black", again["id"], "white"))
+        for ply in range(1, 5):
+            srv.api_coach(self.sid, srv.PlyRequest(ply=ply))
+        advice = srv.api_review(self.sid)["summary"]["advice"]
+        self.assertNotIn("nível acima", advice)
+
+    def test_access_is_limited_to_the_game(self):
+        for path in ("api/home", "api/sessions", f"api/sessions/{self.sid}", "api/live", "docs", "openapi.json"):
+            self.assertEqual(self.guest(path)[0], 404, path)
+        self.assertEqual(self.guest("api/state")[0], 401)
+        self.assertEqual(self.guest("api/join", {"code": "AAAAAA", "name": "x"})[0], 403)
+        self.join('B"ia]\n')
+        self.assertEqual(self.guest("api/state")[1]["names"]["guest"], "B ia")
+        self.assertEqual(self.guest("api/join", {"code": srv.ROOM.code, "name": "x"})[0], 409)
+        srv.api_friend(srv.FriendRequest(session=self.sid))  # novo convite tira o acesso antigo
+        self.assertEqual(self.guest("api/state")[0], 401)
+        srv.ROOM.fails = lan.MAX_FAILS
+        self.assertEqual(self.guest("api/join", {"code": srv.ROOM.code, "name": "x"})[0], 429)
+        srv.api_friend_close()
+        self.assertIsNone(srv.LISTENER.address)
+
+    def test_no_engine_help_during_the_game(self):
+        self.join()
+        s = move(self.s, "e2e4")
+        self.refused(403, srv.api_hint, self.sid, srv.HintRequest())
+        self.refused(403, srv.api_coach, self.sid, srv.PlyRequest(ply=1))
+        self.refused(403, srv.api_eval, self.sid, 1)
+        self.refused(403, srv.api_branch, self.sid, srv.BranchRequest(ply=1))
+        self.assertEqual(self.guest("api/eval/1")[0], 403)
+        self.assertEqual(s["status"], "active")
+
+    def test_draw_by_agreement(self):
+        self.join()
+        srv.api_friend_draw(self.sid)
+        move(self.s, "e2e4")
+        self.assertIsNone(srv.api_friend_status(self.sid)["draw"])
+        self.guest("api/draw", {})
+        self.assertEqual(srv.api_friend_draw(self.sid)["outcome"]["reason"], "acordo")
+
+    def test_live_evaluation(self):
+        s = create(kind="play", bot=1, color="white")
+        self.assertIn("cp_equiv", srv.api_eval(s["id"], 0))
+        s = play_out(s, ["f2f3", "e7e5", "g2g4", "d8h4"])
+        self.assertLess(srv.api_eval(s["id"], 4)["cp_equiv"], -900)
 
 
 if __name__ == "__main__":

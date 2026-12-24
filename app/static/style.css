@@ -125,6 +125,7 @@ section { display: grid; gap: 12px; align-content: start; }
 .captured img { width: 18px; height: 18px; margin-left: -6px; filter: drop-shadow(0 0 1px #cfcac4); }
 .captured img:first-child { margin-left: 0; }
 .thinking { color: var(--muted); font-size: 13px; }
+.guest .side { max-height: calc(100vh - 28px); }
 .evalbar { grid-column: 1; grid-row: 2; background: #403d39; border-radius: 4px; overflow: hidden; position: relative; }
 .evalbar.flip { transform: rotate(180deg); }
 .evalbar.flip span { transform: rotate(180deg); }
@@ -239,7 +240,10 @@ dialog form { display: grid; gap: 16px; }
 #toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: var(--text); color: #211f1c; font-weight: 600; padding: 10px 18px; border-radius: var(--radius); opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 50; max-width: calc(100vw - 32px); }
 #toast.on { opacity: 1; }
 
+body.guest { grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 981px) { .guest .board-col { --size: min(calc(100vh - 128px), calc(100vw - 500px)); } }
 @media (max-width: 980px) {
+  body.guest { padding-bottom: 0; }
   body { grid-template-columns: minmax(0, 1fr); padding-bottom: 60px; }
   #nav { position: fixed; inset: auto 0 0; top: auto; height: 60px; flex-direction: row; padding: 0; z-index: 20; justify-content: space-around; }
   #nav .brand, .nav-toggle { display: none; }

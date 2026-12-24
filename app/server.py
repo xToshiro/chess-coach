@@ -4,6 +4,8 @@ from __future__ import annotations
 import io
 import json
 import random
+import secrets
+import time
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -12,13 +14,13 @@ from typing import Any, Dict, List, Optional
 import chess
 import chess.pgn
 import chess.svg
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import coach, progress, store
+from app import coach, lan, progress, store
 from app.books import OpeningDatabase, PolyglotManager
 from app.content import BOTS, ENDGAMES, OPENINGS, PROFILES
 from app.engine import EngineManager
@@ -51,6 +53,7 @@ REVIEW_DAYS = [1, 3, 7, 16, 35]
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     yield
+    close_room()
     engine_mgr.close()
 
 
@@ -73,6 +76,10 @@ def bad(msg: str, code: int = 400) -> HTTPException:
 
 def side(color: chess.Color) -> str:
     return "white" if color == chess.WHITE else "black"
+
+
+def other_side(color: str) -> str:
+    return "black" if color == "white" else "white"
 
 
 def parse_fen(fen: str) -> chess.Board:
@@ -143,7 +150,7 @@ def position(board: chess.Board) -> Dict[str, Any]:
 
 
 def finish_if_over(s: Dict[str, Any], board: chess.Board) -> None:
-    if s["kind"] not in ("play", "endgame"):
+    if s["kind"] not in ("play", "endgame", "friend"):
         return
     end = outcome_of(board)
     if end:
@@ -164,6 +171,8 @@ def pgn_of(s: Dict[str, Any]) -> str:
     names = {"white": "Brancas", "black": "Pretas"}
     if s["kind"] in ("play", "endgame"):
         names = {"white": you, "black": bot} if s["color"] == "white" else {"white": bot, "black": you}
+    if s["kind"] == "friend":
+        names = {s["color"]: s["names"]["host"], other_side(s["color"]): s["names"]["guest"]}
     game.headers.update(
         {
             "Event": s["title"],
@@ -324,6 +333,19 @@ class ExplainRequest(BaseModel):
     fen: str
     color: str = "white"
     you: bool = True  # falso na análise livre, em que ninguém é "você"
+
+
+class FriendRequest(BaseModel):
+    name: str = Field(default="", max_length=60)
+    color: str = "random"
+    eval_bar: bool = False
+    address: Optional[str] = None
+    session: Optional[str] = None  # reabre o convite de uma partida já criada
+
+
+class JoinRequest(BaseModel):
+    code: str = Field(max_length=20)
+    name: str = Field(default="", max_length=60)
 
 
 class NoteRequest(BaseModel):
@@ -511,6 +533,8 @@ def api_session(sid: str) -> Dict[str, Any]:
 @app.delete("/api/sessions/{sid}")
 def api_delete(sid: str) -> Dict[str, Any]:
     store.load_session(sid)
+    if ROOM and ROOM.session == sid:
+        close_room()
     store.delete_session(sid)
     return {"ok": True}
 
@@ -606,8 +630,16 @@ def editable(sid: str) -> Dict[str, Any]:
 
 @app.post("/api/sessions/{sid}/move")
 def api_move(sid: str, req: MoveRequest) -> Dict[str, Any]:
+    return make_move(sid, req)
+
+
+def make_move(sid: str, req: MoveRequest, guest: bool = False) -> Dict[str, Any]:
     with store.LOCK:
         s = editable(sid)
+        if s["kind"] == "friend":
+            if not (ROOM and ROOM.session == sid and ROOM.guest):
+                raise bad("Espere seu amigo entrar na partida.", 409)
+            ROOM.draw = None  # jogar recusa ou retira a proposta de empate
         if s["kind"] == "puzzles":
             raise bad("Use a rota de problemas.")
         if req.ply != len(s["moves"]):
@@ -619,7 +651,8 @@ def api_move(sid: str, req: MoveRequest) -> Dict[str, Any]:
             raise bad("Lance inválido.")
         if move not in board.legal_moves:
             raise bad("Lance ilegal nesta posição.")
-        if s["kind"] != "analysis" and side(board.turn) != s["color"]:
+        mover = other_side(s["color"]) if guest else s["color"]
+        if s["kind"] != "analysis" and side(board.turn) != mover:
             raise bad("Não é a sua vez.", 409)
         if s["kind"] == "opening":
             expected = chess.Move.from_uci(s["line"][len(s["moves"])])
@@ -680,6 +713,7 @@ def api_reply(sid: str) -> Dict[str, Any]:
 def api_coach(sid: str, req: PlyRequest) -> Dict[str, Any]:
     """Avalia o lance de número `ply` (1 = primeiro) e guarda o comentário."""
     s = store.load_session(sid)
+    fair_play(s)
     if s["kind"] == "puzzles" or not 1 <= req.ply <= len(s["moves"]):
         raise bad("Lance inexistente.", 409)
     entry = s["moves"][req.ply - 1]
@@ -709,6 +743,7 @@ def api_coach(sid: str, req: PlyRequest) -> Dict[str, Any]:
 @app.post("/api/sessions/{sid}/hint")
 def api_hint(sid: str, req: HintRequest) -> Dict[str, Any]:
     s = editable(sid)
+    fair_play(s)
     if s["kind"] == "puzzles":
         item = s["queue"][s["index"]]
         board = chess.Board(item["fen"])
@@ -758,11 +793,15 @@ def api_undo(sid: str) -> Dict[str, Any]:
 
 @app.post("/api/sessions/{sid}/resign")
 def api_resign(sid: str) -> Dict[str, Any]:
+    return give_up(sid)
+
+
+def give_up(sid: str, guest: bool = False) -> Dict[str, Any]:
     with store.LOCK:
         s = editable(sid)
-        if s["kind"] not in ("play", "endgame"):
+        if s["kind"] not in ("play", "endgame", "friend"):
             raise bad("Esta sessão não permite desistir.")
-        winner = "black" if s["color"] == "white" else "white"
+        winner = s["color"] if guest else other_side(s["color"])
         finish(s, {"result": "1-0" if winner == "white" else "0-1", "winner": winner, "reason": "desistência"})
         store.save_session(s)
         return view(s)
@@ -778,7 +817,9 @@ def api_review(sid: str) -> Dict[str, Any]:
         if any("feedback" not in m for m in s["moves"]):
             raise bad("Ainda há lances sem avaliação.", 409)
         s["summary"] = coach.summarize(s["moves"], s["color"])
-        added = collect_mistakes(s) if s["kind"] == "play" else 0
+        if s["kind"] == "friend":
+            s["summary"]["advice"] = s["summary"]["advice"].replace(coach.NEXT_LEVEL, "").strip()
+        added = collect_mistakes(s) if s["kind"] in ("play", "friend") else 0
         store.save_session(s)
         return view(s, new_mistakes=added)
 
@@ -813,6 +854,7 @@ def api_checkpoint_delete(sid: str, ply: int) -> Dict[str, Any]:
 def api_branch(sid: str, req: BranchRequest) -> Dict[str, Any]:
     """Abre uma variante a partir de um lance; a sessão original não muda."""
     src = store.load_session(sid)
+    fair_play(src)
     if src["kind"] == "puzzles" or not 0 <= req.ply <= len(src["moves"]):
         raise bad("Lance inexistente.")
     if req.kind not in ("play", "analysis"):
@@ -844,6 +886,23 @@ def api_branch(sid: str, req: BranchRequest) -> Dict[str, Any]:
         finish_if_over(s, board)
     store.save_session(s)
     return view(s)
+
+
+@app.get("/api/sessions/{sid}/eval/{ply}")
+def api_eval(sid: str, ply: int) -> Dict[str, Any]:
+    """Avaliação rápida de uma posição, para a barra em tempo real."""
+    s = store.load_session(sid)
+    if s["kind"] == "puzzles" or not 0 <= ply <= len(s["moves"]):
+        raise bad("Lance inexistente.", 409)
+    if s["kind"] == "friend" and s["status"] == "active" and not s["eval_bar"]:
+        raise bad("Esta partida é sem barra de avaliação.", 403)
+    if ply and s["moves"][ply - 1].get("eval"):
+        return s["moves"][ply - 1]["eval"]
+    board = board_at(s, ply)
+    end = outcome_of(board)
+    if end and not end["winner"]:
+        return {"type": "cp", "value": 0, "cp_equiv": 0, "display": "0.00"}
+    return engine_mgr.analyze(board, time_limit=0.25, multipv=1)["score"]
 
 
 @app.post("/api/explain")
@@ -1128,4 +1187,222 @@ class FreshFiles(StaticFiles):
         return response
 
 
+# --- Partida com um amigo na rede local ----------------------------------------
+
+ROOM: Optional[lan.Room] = None
+LISTENER = lan.Listener()
+
+
+def close_room() -> None:
+    global ROOM
+    ROOM = None
+    LISTENER.stop()
+
+
+def fair_play(s: Dict[str, Any]) -> None:
+    """Contra um amigo, o motor só ajuda depois que a partida acaba."""
+    if s["kind"] == "friend" and s["status"] == "active":
+        raise bad("Contra um amigo, o treinador só ajuda depois da partida.", 403)
+
+
+def friend_session(color: str, eval_bar: bool, host: str, guest: Optional[str] = None) -> Dict[str, Any]:
+    return {
+        "id": store.new_id(),
+        "kind": "friend",
+        "title": f"Partida com {guest or 'um amigo'}",
+        "created_at": store.now(),
+        "status": "active",
+        "initial_fen": chess.STARTING_FEN,
+        "moves": [],
+        "color": color,
+        "coach": False,
+        "eval_bar": eval_bar,
+        "names": {"host": host, "guest": guest or "Convidado"},
+    }
+
+
+def room_of(sid: str) -> lan.Room:
+    if not (ROOM and ROOM.session == sid):
+        raise bad("O convite está fechado.", 409)
+    return ROOM
+
+
+def draw(sid: str, color: str) -> None:
+    """Propõe empate ou aceita a proposta do outro jogador."""
+    with store.LOCK:
+        s, room = editable(sid), room_of(sid)
+        if not room.guest:
+            raise bad("Espere seu amigo entrar na partida.", 409)
+        if room.draw == other_side(color):
+            finish(s, {"result": "1/2-1/2", "winner": None, "reason": "acordo"})
+            store.save_session(s)
+            room.draw = None
+        else:
+            room.draw = color
+
+
+@app.get("/api/friend/addresses")
+def api_friend_addresses() -> Dict[str, Any]:
+    return {"addresses": lan.addresses()}
+
+
+@app.post("/api/friend")
+def api_friend(req: FriendRequest) -> Dict[str, Any]:
+    """Cria a partida (ou reabre o convite dela) e abre o acesso na rede local."""
+    global ROOM
+    if req.color not in ("white", "black", "random"):
+        raise bad("Cor inválida.")
+    options = lan.addresses()
+    address = req.address or (options[0] if options else None)
+    if not address or address not in options:
+        raise bad("Não encontrei uma rede local. Conecte o computador ao Wi-Fi ou ao cabo e tente de novo.")
+    if req.session:
+        s = editable(req.session)
+        if s["kind"] != "friend":
+            raise bad("Esta sessão não é uma partida com amigo.")
+    else:
+        color = random.choice(["white", "black"]) if req.color == "random" else req.color
+        s = friend_session(color, req.eval_bar, lan.clean_name(req.name, "Anfitrião"))
+    try:
+        url = LISTENER.start(guest_app, address)
+    except OSError as exc:
+        raise bad(f"Não consegui abrir a partida na rede: {exc}.", 500)
+    code = lan.new_code()
+    with store.LOCK:
+        if not req.session:
+            store.save_session(s)
+        ROOM = lan.Room(session=s["id"], url=f"{url}#{code}", code=code)
+    return view(s)
+
+
+@app.delete("/api/friend")
+def api_friend_close() -> Dict[str, Any]:
+    close_room()
+    return {"ok": True}
+
+
+@app.get("/api/friend/{sid}")
+def api_friend_status(sid: str) -> Dict[str, Any]:
+    s = store.load_session(sid)
+    room = ROOM if ROOM and ROOM.session == sid else None
+    return {
+        "open": room is not None,
+        "url": room.url if room else None,
+        "guest": room.guest if room else None,
+        "online": bool(room and room.online),
+        "draw": room.draw if room else None,
+        "plies": len(s["moves"]),
+        "status": s["status"],
+    }
+
+
+@app.post("/api/friend/{sid}/draw")
+def api_friend_draw(sid: str) -> Dict[str, Any]:
+    draw(sid, store.load_session(sid)["color"])
+    return api_session(sid)
+
+
+@app.post("/api/friend/{sid}/rematch")
+def api_friend_rematch(sid: str) -> Dict[str, Any]:
+    with store.LOCK:
+        old, room = store.load_session(sid), room_of(sid)
+        if old["status"] == "active" or not room.guest:
+            raise bad("A revanche começa depois que a partida termina.", 409)
+        s = friend_session(other_side(old["color"]), old["eval_bar"], old["names"]["host"], room.guest)
+        store.save_session(s)
+        room.session, room.draw = s["id"], None
+        return view(s)
+
+
+# O convidado fala com este aplicativo à parte, que só conhece a partida em andamento.
+guest_app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+guest_app.add_exception_handler(KeyError, not_found)
+
+
+def seated(x_guest: str = Header(default="")) -> lan.Room:
+    room = ROOM
+    if not room:
+        raise bad("O anfitrião fechou a partida.", 410)
+    if not room.token or not secrets.compare_digest(room.token.encode(), x_guest.encode()):
+        raise bad("Entre de novo com o código da partida.", 401)
+    room.seen = time.monotonic()
+    return room
+
+
+@guest_app.get("/")
+def guest_index() -> FileResponse:
+    return FileResponse(STATIC_DIR / "guest.html", headers={"Cache-Control": "no-cache"})
+
+
+@guest_app.post("/api/join")
+def guest_join(req: JoinRequest) -> Dict[str, Any]:
+    with store.LOCK:
+        room = ROOM
+        if not room:
+            raise bad("O anfitrião fechou a partida.", 410)
+        if room.fails >= lan.MAX_FAILS:
+            raise bad("Muitas tentativas. Peça um novo link.", 429)
+        if not secrets.compare_digest(room.code.encode(), req.code.strip().upper().encode()):
+            room.fails += 1
+            raise bad("Código incorreto. Confira com seu amigo.", 403)
+        if room.token:
+            raise bad("Já tem alguém nesta partida. Peça um novo link.", 409)
+        s = store.load_session(room.session)
+        room.guest = lan.clean_name(req.name, "Convidado")
+        room.token = secrets.token_urlsafe(24)
+        room.seen = time.monotonic()
+        s["names"]["guest"] = room.guest
+        s["title"] = f"Partida com {room.guest}"
+        store.save_session(s)
+        return {"token": room.token}
+
+
+@guest_app.get("/api/state")
+def guest_state(room: lan.Room = Depends(seated)) -> Dict[str, Any]:
+    s = store.load_session(room.session)
+    board, color = board_at(s), other_side(s["color"])
+    pos = position(board)
+    if s["status"] != "active" or side(board.turn) != color:
+        pos["legal"] = {}
+    return {
+        "id": s["id"],
+        "color": color,
+        "names": s["names"],
+        "status": s["status"],
+        "outcome": s.get("outcome"),
+        "opening": opening_of(s),
+        "eval_bar": s["eval_bar"],
+        "draw": room.draw,
+        "position": pos,
+        "moves": [{k: m[k] for k in ("uci", "san", "color", "fen")} for m in s["moves"]],
+    }
+
+
+@guest_app.get("/api/eval/{ply}")
+def guest_eval(ply: int, room: lan.Room = Depends(seated)) -> Dict[str, Any]:
+    if not store.load_session(room.session)["eval_bar"]:
+        raise bad("Esta partida é sem barra de avaliação.", 403)
+    return api_eval(room.session, ply)
+
+
+@guest_app.post("/api/move")
+def guest_move(req: MoveRequest, room: lan.Room = Depends(seated)) -> Dict[str, Any]:
+    make_move(room.session, req, guest=True)
+    return guest_state(room)
+
+
+@guest_app.post("/api/draw")
+def guest_draw(room: lan.Room = Depends(seated)) -> Dict[str, Any]:
+    draw(room.session, other_side(store.load_session(room.session)["color"]))
+    return guest_state(room)
+
+
+@guest_app.post("/api/resign")
+def guest_resign(room: lan.Room = Depends(seated)) -> Dict[str, Any]:
+    give_up(room.session, guest=True)
+    return guest_state(room)
+
+
+guest_app.get("/pieces/{code}.svg")(api_piece)
+guest_app.mount("/static", FreshFiles(directory=str(STATIC_DIR)), name="static")
 app.mount("/static", FreshFiles(directory=str(STATIC_DIR)), name="static")
