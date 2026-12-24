@@ -6,7 +6,11 @@ import sys
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-LIVE_STATE = BASE_DIR / "games" / "live_state.json"
+sys.path.insert(0, str(BASE_DIR))
+
+from app.paths import DATA_DIR  # noqa: E402
+
+LIVE_STATE = DATA_DIR / "live_state.json"
 
 
 def cmd_live() -> None:
@@ -47,7 +51,6 @@ def cmd_live() -> None:
 
 def cmd_analyze_fen(fen: str, depth: int = 16, multipv: int = 3) -> None:
     import chess
-    sys.path.insert(0, str(BASE_DIR))
     from app.books import OpeningDatabase, PolyglotManager
     from app.engine import EngineManager
 

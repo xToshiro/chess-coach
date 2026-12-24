@@ -18,6 +18,7 @@ async function api(path, body, method) {
     });
   } catch { throw new Error("Sem resposta do servidor. Ele ainda está rodando?"); }
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401) location.hash = "#/usuarios"; // há mais de um usuário e falta escolher
   if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Algo deu errado. Tente de novo.");
   return data;
 }
@@ -81,24 +82,96 @@ const botSelect = (bots, value) => h`<label>Adversário<select name="bot">${bots
 
 const start = guard(async body => { const s = await api("/sessions", body); location.hash = "#/s/" + s.id; });
 
+// --- Usuários --------------------------------------------------------------------
+let me = null;
+// Trocar de usuário vale para o navegador todo; as outras abas voltam ao início.
+const switched = new BroadcastChannel("chess-coach-user");
+switched.onmessage = () => { location.hash = "#/"; location.reload(); };
+
+async function showUser() {
+  const d = await api("/users"), who = document.querySelector("#nav .who");
+  me = d.users.find(u => u.id === d.current) || null;
+  who.hidden = !me;
+  if (me) Look.apply(me); // cada usuário tem a sua aparência
+  if (me) put(who, h`<img src="${pieceUrl("w" + me.piece)}" alt=""><span>${me.name}</span>`);
+  return d;
+}
+
+const PIECE_NAMES = { K: "Rei", Q: "Dama", R: "Torre", B: "Bispo", N: "Cavalo", P: "Peão" };
+const userForm = (title, u, ok) => form(title, h`<label>Nome<input type="text" name="name" maxlength="24" value="${u.name}" required></label>
+  <fieldset class="choices pieces"><legend>Avatar</legend>${Object.entries(PIECE_NAMES).map(([p, n]) =>
+    h`<label class="choice"><input type="radio" name="piece" value="${p}" aria-label="${n}" ${p === u.piece ? "checked" : ""}><img src="${pieceUrl("w" + p)}" alt=""></label>`)}</fieldset>`, ok);
+
+async function usersPage() {
+  const d = await showUser(), refresh = guard(usersPage);
+  const enter = async () => { switched.postMessage(1); await showUser(); location.hash = "#/"; };
+  put(main, h`<div class="page"><header class="row between"><div><h1>${me ? "Usuários" : "Quem vai treinar?"}</h1><p class="muted">Cada um tem suas partidas, seu nível, seu rating e suas metas.</p></div><button class="primary" id="new">Novo usuário</button></header>
+    <div class="list" style="gap:8px">${d.users.map(u => h`<article class="panel user"><img src="${pieceUrl("w" + u.piece)}" alt=""><div><h2>${u.name}</h2>${u.id === d.current ? h`<p class="your-turn">Treinando agora</p>` : ""}</div>
+      <div class="row">${u.id === d.current ? "" : h`<button class="primary" data-enter="${u.id}">Entrar</button>`}<button data-edit="${u.id}">Editar</button>${d.users.length > 1 ? h`<button class="quiet" data-remove="${u.id}">Excluir</button>` : ""}</div></article>`)}</div>
+    <p class="muted small">Os usuários organizam o treino de quem divide este computador. Não há senha.</p></div>`);
+  const user = id => d.users.find(u => u.id === id);
+  $("#new").onclick = guard(async () => {
+    const f = await userForm("Novo usuário", { name: "", piece: "N" }, "Criar");
+    if (f) { await api("/users", f); await enter(); }
+  });
+  main.querySelectorAll("[data-enter]").forEach(b => b.onclick = guard(async () => { await api(`/users/${b.dataset.enter}/enter`, {}); await enter(); }));
+  main.querySelectorAll("[data-edit]").forEach(b => b.onclick = guard(async () => {
+    const f = await userForm("Editar usuário", user(b.dataset.edit), "Salvar");
+    if (f) { await api("/users/" + b.dataset.edit, f); refresh(); }
+  }));
+  main.querySelectorAll("[data-remove]").forEach(b => b.onclick = guard(async () => {
+    const u = user(b.dataset.remove);
+    if (!await ask(`Excluir ${u.name}?`, "Todas as partidas, o rating e o progresso desse usuário são apagados. Não dá para recuperar.", "Excluir tudo")) return;
+    await api("/users/" + u.id, null, "DELETE");
+    if (u.id === d.current) switched.postMessage(1);
+    refresh();
+  }));
+}
+
+async function lookPage() {
+  await showUser();
+  const now = Look.current(), sample = ["wK", "bQ", "", "bN", "", "wN", "bP", "", "wR", "", "wP", "bB", "", "bR", "", "wQ"];
+  const radio = (name, id, label, view) => h`<label class="choice"><input type="radio" name="${name}" value="${id}" ${now[name] === id ? "checked" : ""}>${view}<strong>${label}</strong></label>`;
+  const swatch = id => h`<span class="swatch" data-theme="${Look.resolve(id)}"><span>${fig("Nf3", "white")} ${fig("Qd5", "black")}</span><div>${tag("best")}${tag("mistake")}<span>${fig("Bb5", "white")}</span></div><b>Jogar</b></span>`;
+  put(main, h`<form class="page"><header><h1>Aparência</h1><p class="muted">Vale na hora e fica guardada no seu usuário.</p></header>
+    <fieldset class="looks"><legend>Tema</legend>${Object.entries(Look.THEMES).map(([id, n]) => radio("theme", id, n, swatch(id)))}</fieldset>
+    <fieldset class="looks"><legend>Tabuleiro</legend>${Object.entries(Look.BOARDS).map(([id, n]) => radio("board", id, n, h`<span class="mini" data-board="${id}">${sample.map((p, i) =>
+      h`<i class="${(i + (i >> 2)) % 2 ? "d" : ""}">${p ? h`<img src="${pieceUrl(p)}" alt="">` : ""}</i>`)}</span>`))}</fieldset></form>`);
+  $("form").onchange = guard(async e => {
+    const look = Object.fromEntries(new FormData(e.currentTarget));
+    Look.apply(look);
+    await api("/look", look);
+  });
+}
+
+async function editGoals(g) {
+  const field = (name, label, min, max) => h`<label>${label}<input type="number" name="${name}" min="${min}" max="${max}" value="${g[name]}" required></label>`;
+  const f = await form("Suas metas", h`<div class="goals">${field("puzzles", "Problemas por dia", 0, 30)}${field("openings", "Aberturas por dia", 0, 10)}${field("games", "Partidas por dia", 0, 10)}${field("days", "Dias por semana", 1, 7)}</div>
+    <p class="muted small">Use 0 para tirar uma atividade do treino de hoje.</p>`, "Salvar");
+  if (!f) return;
+  await api("/goals", Object.fromEntries(Object.entries(f).map(([k, v]) => [k, +v])));
+  home();
+}
+
 // --- Páginas ---------------------------------------------------------------------
 async function home() {
   const d = await api("/home");
   if (!d.profile) return welcome(d);
   const t = d.stats.today, st = d.stats, bot = d.bots.find(b => b.id === d.suggest.bot), op = d.openings.find(o => o.id === d.suggest.opening);
-  const pDone = t.puzzles >= t.puzzles_goal, all = pDone && t.opening && t.game;
+  const g = st.goals, met = k => t[k] >= g[k], all = met("puzzles") && met("openings") && met("games");
+  const count = (k, text) => (g[k] > 1 ? `${t[k]} de ${g[k]} hoje. ${text}` : text);
   const step = (done, img, title, text, act, label) => h`<li class="${done ? "done" : ""}"><img src="${pieceUrl(img)}" alt="">
     <div><h3>${title}</h3><p class="muted small">${text}</p></div>
     <div class="row">${done ? h`<span class="done-mark">Feito</span>` : h`<button class="primary" data-act="${act}">${label}</button>`}</div></li>`;
   put(main, h`<div class="page">
-    <header><h1>${all ? "Treino de hoje concluído" : "Treino de hoje"}</h1>
-      <p class="muted">${all ? "Bom trabalho. Se quiser continuar, reveja sua última partida." : "Três passos curtos, ajustados ao seu nível e aos seus erros."}</p></header>
+    <header>${d.user.name === "Jogador" ? "" : h`<p class="muted">Olá, ${d.user.name}</p>`}<h1>${all ? "Treino de hoje concluído" : "Treino de hoje"}</h1>
+      <p class="muted">${all ? "Bom trabalho. Se quiser continuar, reveja sua última partida." : "Passos curtos, ajustados ao seu nível, às suas metas e aos seus erros."}</p></header>
     <div class="home-grid">
       <section>
         <ol class="plan panel">
-          ${step(pDone, "wQ", "Aquecer com problemas", `${t.puzzles} de ${t.puzzles_goal} hoje` + (st.mistakes_due ? `. Você tem ${st.mistakes_due} ${st.mistakes_due > 1 ? "erros seus" : "erro seu"} para rever.` : ""), "puzzles", "Resolver")}
-          ${step(t.opening, op.color[0] + "B", `Praticar: ${op.name}`, `Você joga de ${COLOR[op.color]}. ${op.idea}`, "opening", "Praticar")}
-          ${step(t.game, "wP", `Jogar contra ${bot.name}`, `${bot.tag}. ${bot.about} A cor é sorteada.`, "game", "Jogar")}
+          ${!g.puzzles ? "" : step(met("puzzles"), "wQ", "Aquecer com problemas", `${t.puzzles} de ${g.puzzles} hoje` + (st.mistakes_due ? `. Você tem ${st.mistakes_due} ${st.mistakes_due > 1 ? "erros seus" : "erro seu"} para rever.` : ""), "puzzles", "Resolver")}
+          ${!g.openings ? "" : step(met("openings"), op.color[0] + "B", `Praticar: ${op.name}`, count("openings", `Você joga de ${COLOR[op.color]}. ${op.idea}`), "opening", "Praticar")}
+          ${!g.games ? "" : step(met("games"), "wP", `Jogar contra ${bot.name}`, count("games", `${bot.tag}. ${bot.about} A cor é sorteada.`), "game", "Jogar")}
         </ol>
         ${d.resume ? h`<h2>Continue de onde parou</h2><div class="list">${sessionRow(d.resume)}</div>` : ""}
       </section>
@@ -108,16 +181,21 @@ async function home() {
         <div><dt>Partidas</dt><dd>${st.games}</dd><span class="muted small">${st.wins} V, ${st.draws} E, ${st.losses} D</span></div>
         <div><dt>Problemas certos de primeira</dt><dd>${st.puzzles_solved}</dd><span class="muted small">de ${st.puzzles_tried} tentados</span></div>
       </dl>
+      <div class="week"><div class="row between"><span class="small muted">Meta da semana</span><span class="small">${st.week} de ${g.days} dias</span></div>
+        <progress max="${g.days}" value="${Math.min(st.week, g.days)}" aria-label="Dias treinados nesta semana"></progress>
+        <div class="row fill"><button id="goals">Mudar metas</button><a class="btn" href="#/usuarios">Trocar usuário</a></div>
+        <a class="small" href="#/aparencia">Mudar aparência</a></div>
       <label class="small muted">Seu nível<select id="profile">${d.profiles.map(p => h`<option value="${p.id}" ${p.id === d.profile ? "selected" : ""}>${p.name}</option>`)}</select></label></section>
     </div>
     ${d.recent.length ? h`<section><div class="row between"><h2>Sessões recentes</h2><a href="#/historico">Ver todas</a></div><div class="list">${d.recent.map(sessionRow)}</div></section>` : ""}
   </div>`);
   const acts = {
-    puzzles: () => start({ kind: "puzzles", count: t.puzzles_goal - t.puzzles, level: d.suggest.puzzle_level }),
+    puzzles: () => start({ kind: "puzzles", count: g.puzzles - t.puzzles, level: d.suggest.puzzle_level }),
     opening: () => start({ kind: "opening", ref: op.id, guided: !op.drills }),
     game: () => start({ kind: "play", bot: bot.id, color: "random" }),
   };
   main.querySelectorAll("[data-act]").forEach(b => b.onclick = acts[b.dataset.act]);
+  $("#goals").onclick = guard(() => editGoals(g));
   $("#profile").onchange = guard(async e => { await api("/profile", { profile: e.target.value }); home(); });
   bindDelete(guard(home));
 }
@@ -157,12 +235,11 @@ async function playPage() {
 async function inviteFriend(times) {
   const { addresses } = await api("/friend/addresses");
   if (!addresses.length) return toast("Não encontrei uma rede local. Conecte o computador ao Wi-Fi e tente de novo.");
-  const f = await form("Jogar com um amigo", h`<label>Seu nome<input type="text" name="name" maxlength="24" value="${prefs.get("name", "")}" placeholder="Como seu amigo vai ver você"></label>
+  const f = await form("Jogar com um amigo", h`<label>Seu nome<input type="text" name="name" maxlength="24" value="${me && me.name !== "Jogador" ? me.name : ""}" placeholder="Como seu amigo vai ver você"></label>
     ${colorPicker("random")}${timeSelect(times, "none")}${variantBox(false)}<label><input type="checkbox" name="bar"> Mostrar a barra de avaliação para os dois</label>
     ${addresses.length > 1 ? h`<label>Endereço na rede<select name="address">${addresses.map((a, i) => h`<option value="${a}">${a}${i ? "" : " (recomendado)"}</option>`)}</select></label>` : ""}
     <p class="muted small">Enquanto o convite estiver aberto, quem estiver na sua rede e tiver o código pode entrar na partida. O resto do programa continua fechado.</p>`, "Criar convite");
   if (!f) return;
-  prefs.set("name", f.name);
   const s = await api("/friend", { name: f.name, color: f.color, eval_bar: !!f.bar, time: f.time, chess960: !!f.chess960, address: f.address });
   location.hash = "#/s/" + s.id;
 }
@@ -367,7 +444,7 @@ class Screen {
       if (n.wrong) {
         sound("bad");
         this.note = { code: "mistake", label: "Fora da linha", text: n.wrong.text };
-        this.arrows = [{ uci: n.wrong.uci, color: "#4aa3df" }];
+        this.arrows = [{ uci: n.wrong.uci, kind: "info" }];
         return;
       }
       if (n.status !== "active" && n.moves.length === s.moves.length) return; // o tempo acabou antes do lance
@@ -485,7 +562,7 @@ class Screen {
     return this.run(async () => {
       const level = this.hint ? 2 : 1, r = await this.act("/hint", { level });
       this.hint = { ...r, level };
-      this.arrows = r.uci ? [{ uci: r.uci, color: "#4aa3df" }] : [];
+      this.arrows = r.uci ? [{ uci: r.uci, kind: "info" }] : [];
     });
   }
   explain() {
@@ -573,7 +650,7 @@ class Screen {
     const { frames, text } = this.refutation, start = { fen: this.s.position.fen, uci: this.s.puzzle.last };
     const demo = (this.demo = { frames, at: 0, text });
     const pause = async ms => { for (let t = 0; t < ms && !demo.skip && this.alive; t += 50) await wait(50); };
-    const show = (f, arrow) => this.board.set({ fen: f.fen, orientation: this.orientation, last: f.uci, arrows: arrow ? [{ uci: f.uci, color: "#f0605a" }] : [] });
+    const show = (f, arrow) => this.board.set({ fen: f.fen, orientation: this.orientation, last: f.uci, arrows: arrow ? [{ uci: f.uci, kind: "wrong" }] : [] });
     this.hint = null; this.arrows = [];
     for (let i = 0; i < frames.length; i++) {
       if (demo.skip || !this.alive) break;
@@ -634,9 +711,9 @@ class Screen {
     let arrows = [...this.arrows];
     const showCoach = m?.feedback && (s.coach || s.summary);
     if (showCoach && BAD.includes(m.feedback.code) && !this.hint && (s.kind === "analysis" || s.status !== "active" || !this.atEnd))
-      arrows.push({ uci: m.feedback.best_uci, color: "#4cc3a0" });
-    if (s.kind === "opening" && s.next && this.atEnd && turn === s.color && !this.busy) arrows = [{ uci: s.next, color: "#4cc3a0" }];
-    if (s.kind === "analysis" && this.info?.analysis.best_move && !arrows.length) arrows.push({ uci: this.info.analysis.best_move, color: "#4aa3df" });
+      arrows.push({ uci: m.feedback.best_uci, kind: "best" });
+    if (s.kind === "opening" && s.next && this.atEnd && turn === s.color && !this.busy) arrows = [{ uci: s.next, kind: "best" }];
+    if (s.kind === "analysis" && this.info?.analysis.best_move && !arrows.length) arrows.push({ uci: this.info.analysis.best_move, kind: "info" });
     const check = this.atEnd && !puzzle || puzzle ? s.position.check : m && /[+#]/.test(m.san) ? Object.entries(parseFen(fen)).find(([, c]) => c === (turn === "white" ? "wK" : "bK"))[0] : null;
     this.board.set({
       fen, legal, orientation: this.orientation, last: puzzle ? s.puzzle.last : m?.uci, check, arrows, hint: this.hint && !this.hint.uci ? this.hint.from : null,
@@ -927,7 +1004,7 @@ async function sessionPage(id) {
 }
 
 // --- Rotas -------------------------------------------------------------------------
-const routes = { "": home, jogar: playPage, problemas: puzzlesPage, aberturas: openingsPage, finais: endgamesPage, analise: analysisPage, historico: () => historyPage(), progresso: progressPage };
+const routes = { "": home, jogar: playPage, problemas: puzzlesPage, aberturas: openingsPage, finais: endgamesPage, analise: analysisPage, historico: () => historyPage(), progresso: progressPage, usuarios: usersPage, aparencia: lookPage };
 async function route() {
   if (live) live.alive = false;
   live = null;
@@ -938,4 +1015,5 @@ async function route() {
   catch (e) { put(main, h`<div class="page"><p class="empty">${e.message} <a href="#/">Voltar ao início</a></p></div>`); }
 }
 addEventListener("hashchange", route);
+showUser().catch(() => {});
 route();

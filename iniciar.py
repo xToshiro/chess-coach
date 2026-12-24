@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parent
 # Fora do projeto: o ambiente só serve para a máquina que o criou, e a pasta do projeto
 # pode ser copiada ou sincronizada (OneDrive, Dropbox) com outras.
 VENV = Path.home() / ".chess-coach" / "venv"
-ENGINE = ROOT / "engine" / "stockfish"
+FROZEN = bool(getattr(sys, "frozen", False))
 REQUIREMENTS = ROOT / "requirements.txt"
 RELEASE = "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/"
 # (sistema, processador) -> arquivo oficial e SHA-256 publicado com ele
@@ -58,6 +58,12 @@ def venv_python():
 
 
 def python_works(code):
+    if FROZEN:  # o executável já traz o Python e as dependências
+        try:
+            exec(code, {})
+            return True
+        except Exception:
+            return False
     try:
         return subprocess.run(
             [str(venv_python()), "-c", code], cwd=str(ROOT),
@@ -68,6 +74,8 @@ def python_works(code):
 
 
 def install_packages():
+    if FROZEN:
+        return
     stamp = VENV / "instalado.txt"
     wanted = REQUIREMENTS.read_text(encoding="utf-8")
     # Testa de verdade: o ambiente quebra se o Python que o criou for removido ou atualizado.
@@ -100,7 +108,7 @@ def open_url(url):
     try:
         return urllib.request.urlopen(url, timeout=60)
     except urllib.error.URLError as exc:
-        if not isinstance(exc.reason, ssl.SSLError):
+        if FROZEN or not isinstance(exc.reason, ssl.SSLError):
             raise
     # O Python do python.org no macOS vem sem certificados; usa os que acompanham o pip.
     cafile = subprocess.run(
@@ -142,8 +150,11 @@ def download_engine():
     else:
         with tarfile.open(fileobj=io.BytesIO(data)) as t:
             binary = t.extractfile(next(m for m in t if m.isfile() and is_engine(m.name))).read()
-    ENGINE.mkdir(parents=True, exist_ok=True)
-    target = ENGINE / ("stockfish.exe" if os.name == "nt" else "stockfish")
+    from app.paths import ENGINE_DIR
+
+    folder = ENGINE_DIR / "stockfish"
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / ("stockfish.exe" if os.name == "nt" else "stockfish")
     partial = target.with_name("baixando.tmp")
     partial.write_bytes(binary)
     partial.chmod(0o755)
@@ -152,21 +163,24 @@ def download_engine():
 
 def running(port):
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/home", timeout=3) as res:
-            return b'"bots"' in res.read()
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/users", timeout=3) as res:
+            return b'"users"' in res.read()
     except OSError:
         return False
 
 
 def pick_port():
+    free = None
     for port in range(8765, 8785):
         with socket.socket() as s:
             try:
                 s.bind(("127.0.0.1", port))
-                return port
+                free = free or port
             except OSError:
                 if running(port):
                     return -port  # o programa já está aberto
+    if free:
+        return free
     sys.exit("Nenhuma porta livre entre 8765 e 8784.")
 
 
@@ -201,6 +215,12 @@ def main():
             time.sleep(0.5)
 
     threading.Thread(target=open_when_ready, daemon=True).start()
+    if FROZEN:
+        import uvicorn
+        from app.server import app
+
+        uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+        return
     try:
         code = subprocess.call(
             [str(venv_python()), "-m", "uvicorn", "app.server:app", "--host", "127.0.0.1",
@@ -213,4 +233,11 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except SystemExit as exc:
+        # Sem isto, a janela do executável fecharia antes de dar para ler o aviso.
+        if FROZEN and exc.code:
+            print(exc.code)
+            input("Aperte Enter para fechar.")
+        sys.exit(exc.code if not FROZEN else bool(exc.code))

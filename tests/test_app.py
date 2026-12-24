@@ -13,6 +13,7 @@ import chess  # noqa: E402
 from fastapi import HTTPException  # noqa: E402
 
 from app import coach, content, lan, rating, server as srv, store  # noqa: E402
+from tests import check_colors  # noqa: E402
 
 
 def tearDownModule():
@@ -40,6 +41,9 @@ def play_out(s, ucis):
 
 
 class ContentTest(unittest.TestCase):
+    def test_every_theme_and_board_is_readable(self):
+        self.assertFalse(check_colors.main())
+
     def test_opening_lines_are_legal_and_known(self):
         for o in content.OPENINGS:
             board = chess.Board()
@@ -360,6 +364,86 @@ class RushTest(unittest.TestCase):
         store.save_session(raw)
         self.assertEqual(self.solve(s)["results"], [])
         self.assertEqual(srv.api_session(s["id"])["status"], "finished")
+
+
+class UsersTest(unittest.TestCase):
+    """Pelo servidor de verdade, porque o usuário vem do cookie de cada requisição."""
+
+    def setUp(self):
+        self.listener = lan.Listener()
+        self.url = self.listener.start(srv.app, "127.0.0.1")
+
+    def tearDown(self):
+        srv.close_room()
+        self.listener.stop()
+        for u in store.load_users():
+            if u["id"] != store.FIRST_USER:
+                store.delete_user_data(u["id"])
+        store.USERS_PATH.unlink(missing_ok=True)
+
+    def call(self, path, body=None, user=None, method=None):
+        req = urllib.request.Request(
+            self.url + "api/" + path, method=method,
+            data=None if body is None else json.dumps(body).encode(),
+            headers={"Content-Type": "application/json", "Cookie": f"{srv.USER_COOKIE}={user or ''}"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=20) as res:
+                return res.status, json.loads(res.read())
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, json.loads(e.read())
+
+    def test_each_user_has_their_own_training(self):
+        mine = create(kind="play", bot=1)["id"]  # sem usuários, como nas versões antigas
+        self.assertTrue((store.DATA_DIR / "sessions" / f"{mine}.json").exists())
+        self.assertEqual(self.call("home")[1]["user"]["id"], store.FIRST_USER)
+        bia = self.call("users", {"name": " Bia ", "piece": "Q"})[1]
+        self.assertEqual(bia["name"], "Bia")
+        self.assertEqual(self.call("home")[0], 401)  # agora é preciso escolher
+        self.assertEqual(self.call("home", user="../x")[0], 401)
+        self.assertEqual(self.call("sessions", user=bia["id"])[1], [])
+        self.assertEqual(self.call(f"sessions/{mine}", user=bia["id"])[0], 404)
+        self.assertEqual(self.call(f"sessions/{mine}", user=store.FIRST_USER)[0], 200)
+        self.call("profile", {"profile": "avancado"}, bia["id"])
+        goals = {"puzzles": 0, "openings": 0, "games": 2, "days": 3}
+        self.assertEqual(self.call("goals", {**goals, "games": 0}, bia["id"])[0], 400)
+        self.assertEqual(self.call("goals", goals, bia["id"])[0], 200)
+        home = self.call("home", user=bia["id"])[1]
+        self.assertEqual((home["profile"], home["stats"]["goals"]), ("avancado", goals))
+        self.assertEqual(self.call("home", user=store.FIRST_USER)[1]["stats"]["goals"], store.GOALS)
+
+    def test_each_user_has_their_own_look(self):
+        bia = self.call("users", {"name": "Bia"})[1]["id"]
+        self.assertEqual(self.call("look", {"theme": "claro", "board": "madeira"}, bia)[0], 200)
+        self.assertEqual(self.call("look", {"theme": "x\"y", "board": "madeira"}, bia)[0], 422)
+        self.call(f"users/{bia}", {"name": "Bia Lima"}, bia)  # editar o nome mantém a aparência
+        users = {u["id"]: u for u in self.call("users")[1]["users"]}
+        self.assertEqual((users[bia]["name"], users[bia]["theme"], users[bia]["board"]), ("Bia Lima", "claro", "madeira"))
+        self.assertNotIn("theme", users[store.FIRST_USER])
+
+    def test_delete_keeps_the_other_users(self):
+        self.assertEqual(self.call(f"users/{store.FIRST_USER}", method="DELETE")[0], 409)
+        bia = self.call("users", {"name": "Bia"})[1]["id"]
+        kept = self.call("sessions", {"kind": "play", "bot": 1}, bia)[1]["id"]
+        create(kind="play", bot=1)
+        self.assertEqual(self.call(f"users/{store.FIRST_USER}", method="DELETE")[0], 200)
+        self.assertEqual(list((store.DATA_DIR / "sessions").glob("*.json")), [])
+        self.assertEqual([s["id"] for s in self.call("sessions")[1]], [kept])
+
+    def test_friend_plays_with_the_host_who_invited(self):
+        bia = self.call("users", {"name": "Bia"})[1]["id"]
+        s = self.call("friend", {"name": "Bia", "color": "black"}, bia)[1]
+        self.assertEqual(self.call("friend/addresses", user=store.FIRST_USER)[0], 200)  # outro usuário entrou
+        base = srv.ROOM.url.split("#")[0] + "api/"
+        headers = {"Content-Type": "application/json"}
+        body = json.dumps({"code": srv.ROOM.code, "name": "Leo"}).encode()
+        with urllib.request.urlopen(urllib.request.Request(base + "join", body, headers), timeout=10) as res:
+            headers["X-Guest"] = json.loads(res.read())["token"]
+        body = json.dumps({"uci": "e2e4", "ply": 0}).encode()
+        with urllib.request.urlopen(urllib.request.Request(base + "move", body, headers), timeout=10) as res:
+            self.assertEqual(res.status, 200)
+        self.assertEqual(len(self.call(f"sessions/{s['id']}", user=bia)[1]["moves"]), 1)
 
 
 class FriendTest(unittest.TestCase):

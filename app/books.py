@@ -9,9 +9,7 @@ from typing import Any, Dict, List, Optional
 import chess
 import chess.polyglot
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-ECO_DIR = BASE_DIR / "books" / "eco"
-POLYGLOT_DIR = BASE_DIR / "books" / "polyglot"
+from app.paths import ECO_DIR, POLYGLOT_DIR
 
 
 # Nomes de aberturas em português. O que não está aqui segue as regras de _translate.
@@ -53,6 +51,7 @@ _NAMES = {
     "Fried Liver Attack": "Ataque Fegatello",
     "Berlin Defense": "Defesa Berlinense",
     "London System": "Sistema Londres",
+    "Knight Attack": "Ataque do Cavalo",
     "Vienna Gambit": "Gambito Vienense",
     "Scotch Gambit": "Gambito Escocês",
     "Budapest Gambit": "Gambito Budapeste",

@@ -1,4 +1,4 @@
-// Tabuleiro: arrastar, clicar, animar, setas e promoção.
+// Tabuleiro: arrastar, clicar, animar, setas, desenhos do usuário e promoção.
 const FILES = "abcdefgh";
 
 export function parseFen(fen) {
@@ -22,6 +22,7 @@ export class Board {
     this.pieces = {}; // casa -> {code, img}
     this.pos = { legal: {}, orientation: "white" };
     this.selected = null;
+    this.drawn = new Set(); // desenhos do usuário
     this.marks = document.createElement("div");
     this.svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     this.svg.setAttribute("viewBox", "0 0 8 8");
@@ -30,6 +31,7 @@ export class Board {
     el.addEventListener("pointermove", e => this.moveDrag(e));
     el.addEventListener("pointerup", e => this.up(e));
     el.addEventListener("pointercancel", () => this.cancel());
+    el.addEventListener("contextmenu", e => e.preventDefault());
   }
 
   xy(sq) {
@@ -52,6 +54,7 @@ export class Board {
   // pos: {fen, legal, orientation, last, check, arrows, hint, tag}
   set(pos) {
     const flipped = pos.orientation !== this.pos.orientation;
+    if (pos.fen !== this.pos.fen) { this.drawn.clear(); this.pen = null; }
     this.pos = { legal: {}, arrows: [], ...pos };
     this.selected = null;
     this.closePromo();
@@ -122,7 +125,7 @@ export class Board {
         const box = document.createElement("div"), c = document.createElement("span");
         box.className = "sq"; box.style.left = x * 12.5 + "%"; box.style.top = y * 12.5 + "%";
         c.className = "coord"; c.textContent = text;
-        c.style.cssText = css + ";color:" + ((x + y) % 2 ? "var(--light)" : "#5f5590");
+        c.style.cssText = css + ";color:" + ((x + y) % 2 ? "#fff" : "var(--coord)");
         box.append(c); this.marks.append(box);
       }
     }
@@ -138,19 +141,64 @@ export class Board {
 
   drawArrows() {
     this.svg.replaceChildren();
-    for (const { uci, color } of this.pos.arrows || []) {
-      const [x1, y1] = this.xy(uci.slice(0, 2)).map(v => v + .5), [x2, y2] = this.xy(uci.slice(2, 4)).map(v => v + .5);
-      const a = Math.atan2(y2 - y1, x2 - x1), len = Math.hypot(x2 - x1, y2 - y1);
-      const g = document.createElementNS(this.svg.namespaceURI, "path");
-      g.setAttribute("d", `M.3-.09H${len - .4}V-.24L${len - .03} 0 ${len - .4}.24V.09H.3Z`);
-      g.setAttribute("transform", `translate(${x1} ${y1}) rotate(${a * 180 / Math.PI})`);
-      g.setAttribute("fill", color || "#f5a623"); g.setAttribute("opacity", ".82");
-      this.svg.append(g);
+    for (const { uci, kind = "best" } of this.pos.arrows || []) this.arrow(uci, kind);
+    // Os desenhos do usuário ficam por cima. "e2e4" é uma seta; "e4e4", um círculo na casa.
+    for (const uci of this.drawn) this.arrow(uci, "user");
+    if (this.pen?.to && !this.drawn.has(this.pen.from + this.pen.to)) this.arrow(this.pen.from + this.pen.to, "user", .5);
+  }
+
+  arrow(uci, kind, opacity = .88) {
+    const from = uci.slice(0, 2), to = uci.slice(2, 4);
+    const [x1, y1] = this.xy(from).map(v => v + .5), [x2, y2] = this.xy(to).map(v => v + .5);
+    const g = document.createElementNS(this.svg.namespaceURI, "path");
+    if (from === to) {
+      g.setAttribute("d", `M${x1 - .44} ${y1}a.44 .44 0 1 0 .88 0a.44 .44 0 1 0-.88 0Zm.08 0a.36 .36 0 1 1 .72 0a.36 .36 0 1 1-.72 0Z`);
+    } else {
+      const dx = x2 - x1, dy = y2 - y1;
+      if (kind === "user" && Math.abs(dx * dy) === 2) {
+        // Lance de cavalo: um L, primeiro as duas casas e depois a do lado.
+        const tall = Math.abs(dy) === 2, side = Math.sign(tall ? dx * dy : -dx * dy);
+        g.setAttribute("d", "M.3-.09H1.91V-.6H1.76L2-.97 2.24-.6H2.09V.09H.3Z");
+        const angle = Math.atan2(tall ? dy : 0, tall ? 0 : dx) * 180 / Math.PI;
+        g.setAttribute("transform", `translate(${x1} ${y1}) rotate(${angle}) scale(1 ${side})`);
+      } else {
+        const len = Math.hypot(dx, dy);
+        g.setAttribute("d", `M.3-.09H${len - .4}V-.24L${len - .03} 0 ${len - .4}.24V.09H.3Z`);
+        g.setAttribute("transform", `translate(${x1} ${y1}) rotate(${Math.atan2(dy, dx) * 180 / Math.PI})`);
+      }
     }
+    // O contorno branco separa a seta das casas em qualquer cor de tabuleiro.
+    g.setAttribute("style", `fill:var(--arrow-${kind});stroke:#fff;stroke-width:.035;opacity:${opacity}`);
+    this.svg.append(g);
+  }
+
+  // Botão direito: arrastar desenha ou apaga uma seta; clicar marca ou desmarca a casa.
+  penDown(e) {
+    const from = this.squareAt(e);
+    if (!from || this.drag) return;
+    this.pen = { from, to: from };
+    this.el.setPointerCapture(e.pointerId);
+    this.drawArrows();
+  }
+
+  penUp(e) {
+    const { from } = this.pen, to = this.squareAt(e);
+    this.pen = null;
+    if (to && !this.drawn.delete(from + to)) this.drawn.add(from + to);
+    this.drawArrows();
+  }
+
+  clearDrawn() {
+    if (!this.drawn.size) return;
+    this.drawn.clear();
+    this.drawArrows();
   }
 
   down(e) {
-    if (e.button || e.target.closest(".promo")) return;
+    if (e.target.closest(".promo")) return;
+    if (e.button === 2) return this.penDown(e);
+    if (e.button) return;
+    this.clearDrawn();
     this.closePromo();
     const sq = this.squareAt(e);
     if (!sq) return;
@@ -164,6 +212,11 @@ export class Board {
   }
 
   moveDrag(e) {
+    if (this.pen) {
+      const to = this.squareAt(e);
+      if (to !== this.pen.to) { this.pen.to = to; this.drawArrows(); }
+      return;
+    }
     const d = this.drag;
     if (!d) return;
     if (!d.on && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4) return;
@@ -180,6 +233,7 @@ export class Board {
   }
 
   up(e) {
+    if (this.pen) return this.penUp(e);
     const d = this.drag;
     if (!d) return;
     this.drag = null;
@@ -196,6 +250,7 @@ export class Board {
   }
 
   cancel() {
+    this.pen = null;
     if (this.drag) this.place(this.drag.img, this.drag.sq);
     this.drag?.img.classList.remove("drag");
     this.drag = null;

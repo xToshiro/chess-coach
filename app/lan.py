@@ -49,6 +49,7 @@ class Room:
     session: str
     url: str
     code: str
+    owner: str
     guest: Optional[str] = None
     token: Optional[str] = None
     seen: float = 0.0

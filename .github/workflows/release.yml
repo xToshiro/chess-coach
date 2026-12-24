@@ -1,0 +1,20 @@
+# Ao enviar uma tag como v2.1.0, gera o executável do Windows e o publica em Releases.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt pyinstaller
+      - run: python scripts/build_exe.py
+      - run: gh release create ${{ github.ref_name }} dist/ChessCoach.exe --title "Chess Coach ${{ github.ref_name }}" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

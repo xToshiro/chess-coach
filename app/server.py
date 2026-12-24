@@ -18,6 +18,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.requests import cookie_parser
 from pydantic import BaseModel, Field
 
 from app import coach, lan, progress, rating, store
@@ -56,7 +57,8 @@ for _o in OPENINGS:  # posição final da linha, para a miniatura
     _o["family"] = opening_family(_o["line"].split())
 ENDGAME_BY_ID = {e["id"]: e for e in ENDGAMES}
 
-DAILY_PUZZLES = 5
+USER_COOKIE = "chess_coach_user"
+PIECES = "KQRBNP"  # avatares
 # Dias até rever um problema, conforme os acertos seguidos.
 REVIEW_DAYS = [1, 3, 7, 16, 35]
 
@@ -68,7 +70,28 @@ async def lifespan(_: FastAPI):
     engine_mgr.close()
 
 
-app = FastAPI(title="Chess Coach", version="2.0.0", lifespan=lifespan)
+class UserContext:
+    """Define de quem são os dados durante cada requisição."""
+
+    def __init__(self, inner: Any, pick: Any) -> None:
+        self.inner, self.pick = inner, pick
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            return await self.inner(scope, receive, send)
+        token = store.USER.set(self.pick(dict(scope["headers"])))
+        try:
+            await self.inner(scope, receive, send)
+        finally:
+            store.USER.reset(token)
+
+
+def user_from_cookie(headers: Dict[bytes, bytes]) -> Optional[str]:
+    return store.pick_user(cookie_parser(headers.get(b"cookie", b"").decode("latin-1")).get(USER_COOKIE))
+
+
+app = FastAPI(title="Chess Coach", version="2.1.0", lifespan=lifespan)
+app.add_middleware(UserContext, pick=user_from_cookie)
 # Só aceita acesso desta máquina, mesmo se outro site tentar apontar para cá.
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
@@ -76,6 +99,11 @@ app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost
 @app.exception_handler(KeyError)
 def not_found(_: Request, __: KeyError) -> JSONResponse:
     return JSONResponse({"detail": "Não encontrado."}, status_code=404)
+
+
+@app.exception_handler(store.NoUser)
+def no_user(_: Request, __: store.NoUser) -> JSONResponse:
+    return JSONResponse({"detail": "Escolha quem vai treinar."}, status_code=401)
 
 
 def bad(msg: str, code: int = 400) -> HTTPException:
@@ -481,6 +509,113 @@ class BookRequest(BaseModel):
     name: str
 
 
+class UserRequest(BaseModel):
+    name: str = Field(max_length=60)
+    piece: str = "K"
+
+
+class LookRequest(BaseModel):
+    theme: str = Field(pattern=r"^[a-z]{1,20}$")
+    board: str = Field(pattern=r"^[a-z]{1,20}$")
+
+
+class GoalsRequest(BaseModel):
+    puzzles: int = Field(ge=0, le=30)
+    openings: int = Field(ge=0, le=10)
+    games: int = Field(ge=0, le=10)
+    days: int = Field(ge=1, le=7)
+
+
+# --- Usuários ------------------------------------------------------------------
+
+
+def user_fields(req: UserRequest) -> Dict[str, str]:
+    name = lan.clean_name(req.name, "")
+    if not name:
+        raise bad("Escreva um nome.")
+    if req.piece not in tuple(PIECES):
+        raise bad("Avatar desconhecido.")
+    return {"name": name, "piece": req.piece}
+
+
+def find_user(users: List[Dict[str, Any]], uid: str) -> Dict[str, Any]:
+    for user in users:
+        if user["id"] == uid:
+            return user
+    raise KeyError(uid)
+
+
+def remember(response: Response, uid: str) -> None:
+    response.set_cookie(USER_COOKIE, uid, max_age=365 * 86400, httponly=True, samesite="lax")
+
+
+@app.get("/api/users")
+def api_users() -> Dict[str, Any]:
+    return {"users": store.load_users(), "current": store.USER.get()}
+
+
+@app.post("/api/users")
+def api_user_create(req: UserRequest, response: Response) -> Dict[str, Any]:
+    with store.LOCK:
+        users = store.load_users()
+        user = {"id": secrets.token_hex(4), **user_fields(req)}
+        store.save_users(users + [user])
+    remember(response, user["id"])
+    return user
+
+
+@app.post("/api/users/{uid}")
+def api_user_edit(uid: str, req: UserRequest) -> Dict[str, Any]:
+    with store.LOCK:
+        users = store.load_users()
+        user = find_user(users, uid)
+        user.update(user_fields(req))
+        store.save_users(users)
+    return user
+
+
+@app.post("/api/users/{uid}/enter")
+def api_user_enter(uid: str, response: Response) -> Dict[str, Any]:
+    user = find_user(store.load_users(), uid)
+    remember(response, uid)
+    return user
+
+
+@app.delete("/api/users/{uid}")
+def api_user_delete(uid: str) -> Dict[str, Any]:
+    with store.LOCK:
+        users = store.load_users()
+        find_user(users, uid)
+        if len(users) == 1:
+            raise bad("Este é o único usuário.", 409)
+        if ROOM and ROOM.owner == uid:
+            close_room()
+        store.save_users([u for u in users if u["id"] != uid])
+        store.delete_user_data(uid)
+    return {"ok": True}
+
+
+@app.post("/api/look")
+def api_look(req: LookRequest) -> Dict[str, Any]:
+    """Tema e cores do tabuleiro de quem está treinando. A lista de opções fica em look.js."""
+    with store.LOCK:
+        users = store.load_users()
+        find_user(users, store.USER.get() or "").update(theme=req.theme, board=req.board)
+        store.save_users(users)
+    return {"ok": True}
+
+
+@app.post("/api/goals")
+def api_goals(req: GoalsRequest) -> Dict[str, Any]:
+    if not (req.puzzles or req.openings or req.games):
+        raise bad("Escolha pelo menos uma atividade por dia.")
+    with store.LOCK:
+        training = store.load_training()
+        training["goals"] = req.model_dump()
+        store.save_training(training)
+    return training["goals"]
+
+
 # --- Início e conteúdo ---------------------------------------------------------
 
 
@@ -505,6 +640,8 @@ def progress_overview(sessions: List[Dict[str, Any]], training: Dict[str, Any]) 
     while cursor.isoformat() in days:
         streak += 1
         cursor -= timedelta(days=1)
+    goals = {**store.GOALS, **training["goals"]}
+    monday = (today - timedelta(days=today.weekday())).isoformat()
 
     games = [s for s in sessions if s["kind"] == "play" and s["status"] == "finished" and not s.get("parent")]
     wins = sum(s["outcome"]["winner"] == s["color"] for s in games)
@@ -528,11 +665,12 @@ def progress_overview(sessions: List[Dict[str, Any]], training: Dict[str, Any]) 
         "puzzles_tried": len(results),
         "mistakes_due": len(due),
         "today": {
-            "puzzles": min(solved_today, DAILY_PUZZLES),
-            "puzzles_goal": DAILY_PUZZLES,
-            "opening": opening_today > 0,
-            "game": game_today > 0,
+            "puzzles": min(solved_today, goals["puzzles"]),
+            "openings": min(opening_today, goals["openings"]),
+            "games": min(game_today, goals["games"]),
         },
+        "goals": goals,
+        "week": sum(monday <= d <= today.isoformat() for d in days),
     }
 
 
@@ -572,6 +710,7 @@ def api_home() -> Dict[str, Any]:
     fitting = [o for o in OPENINGS if o["level"] <= level]
     next_opening = min(fitting, key=lambda o: (o["id"] in mastered, drilled.get(o["id"], 0), -o["level"]))
     return {
+        "user": find_user(store.load_users(), store.USER.get() or ""),
         "profile": training["profile"],
         "profiles": [{"id": k, **v} for k, v in PROFILES.items()],
         "stats": progress_overview(sessions, training),
@@ -1526,7 +1665,8 @@ def api_friend(req: FriendRequest) -> Dict[str, Any]:
     with store.LOCK:
         if not req.session:
             store.save_session(s)
-        ROOM = lan.Room(session=s["id"], url=f"{url}#{code}", code=code)
+        ROOM = lan.Room(session=s["id"], url=f"{url}#{code}", code=code,
+                        owner=store.USER.get() or store.FIRST_USER)
     return view(s)
 
 
@@ -1577,6 +1717,8 @@ def api_friend_rematch(sid: str) -> Dict[str, Any]:
 # O convidado fala com este aplicativo à parte, que só conhece a partida em andamento.
 guest_app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 guest_app.add_exception_handler(KeyError, not_found)
+# Os dados da partida são do anfitrião, não importa quem esteja usando o programa.
+guest_app.add_middleware(UserContext, pick=lambda _: ROOM.owner if ROOM else store.FIRST_USER)
 
 
 def seated(x_guest: str = Header(default="")) -> lan.Room:

@@ -13,8 +13,7 @@ from typing import Any, Dict, List, Optional
 import chess
 import chess.engine
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-ENGINE_DIR = BASE_DIR / "engine"
+from app.paths import ENGINE_DIR
 
 
 def find_stockfish() -> Path:

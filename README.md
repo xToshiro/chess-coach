@@ -14,15 +14,25 @@ Chess Coach started as a personal project, made to help its author train during 
 
 ## Install
 
+### Windows, the easy way
+
+Download `ChessCoach.exe` from the [Releases](https://github.com/xToshiro/chess-coach/releases/latest) page and double-click it. You do not need Python.
+
+The file is not digitally signed, so Windows may show a "Windows protected your PC" notice. If you downloaded it from this page, choose **More info > Run anyway**.
+
+### From the source code (Windows, Linux and macOS)
+
 1. Have [Python](https://www.python.org/downloads/) 3.9 or newer. On Windows, if it is missing, `ChessCoach.bat` offers to install it.
 2. Download this project with **Code > Download ZIP** and extract the folder (or use `git clone`).
 3. Open it:
    - **Windows:** double-click `ChessCoach.bat`
    - **Linux and macOS:** run `sh chess-coach.sh`
 
-The first run downloads the dependencies and the official [Stockfish 19](https://stockfishchess.org/), which can take a few minutes. After that it opens straight in your browser. To quit, close the terminal window.
+### On the first run
 
-Dependencies are stored in `.chess-coach` in your user folder, not inside the project. You can copy or sync the project folder between computers: each one prepares its own environment on the first run, and rebuilds it if it ever breaks.
+It downloads what is missing: the dependencies (source code version only) and the official [Stockfish 19](https://stockfishchess.org/), which can take a few minutes. After that it opens straight in your browser. To quit, close the terminal window.
+
+In the source code version, dependencies are stored in `.chess-coach` in your user folder, not inside the project. You can copy or sync the project folder between computers: each one prepares its own environment on the first run, and rebuilds it if it ever breaks.
 
 ## Tutorial
 
@@ -31,6 +41,12 @@ Dependencies are stored in `.chess-coach` in your user folder, not inside the pr
 On the first run, choose between *Iniciante* (beginner), *Casual*, *Intermediário* (intermediate) and *Avançado* (advanced). The home page (*Início*) then suggests a daily routine: puzzles, an opening and a game.
 
 ![Home page](docs/images/home.png)
+
+**Mudar metas** (Change goals) sets how many puzzles, openings and games you want per day, and how many days per week.
+
+If more people use the computer, click your name in the side menu, or **Trocar usuário** (Switch user), then **Novo usuário** (New user). Each user has their own games, level, rating, goals and progress. There are no passwords: users keep training organised, not private.
+
+![Users page](docs/images/users.png)
 
 ### 2. Play a game
 
@@ -53,6 +69,8 @@ During a coached game:
 | **Checkpoint** | Marks this moment so you can return and try another continuation |
 | **Mostrar barra** | Shows the live evaluation bar |
 | **Tentar de novo** | Retries the move the coach just criticised |
+
+To plan on the board, drag with the **right mouse button** to draw an arrow, or right-click a square to circle it. Repeat to erase one, or left-click the board to clear them all. This works on every board.
 
 ### 3. Review it
 
@@ -78,6 +96,12 @@ When the game ends, press **Revisar partida** (Review game). You get your accura
 
 ![Progress page](docs/images/progress.png)
 
+### 7. Make it yours
+
+In **Aparência** (Appearance), choose a dark theme (*Índigo*, *Grafite*), a light one (*Claro*, *Papel*) or *Automático*, which follows your system. The board has six colour sets, and any board works with any theme. The choice is saved per user.
+
+![Appearance page in the light theme](docs/images/themes.png)
+
 ### More
 
 - **Análise** (Analysis): a free board with the engine. Accepts PGN and FEN.
@@ -98,7 +122,7 @@ Network access exists only while the room is open and exposes only that game. Th
 
 ## Your data
 
-Everything is stored in the `games/` folder. To back up or move to another computer, copy that folder. To store it elsewhere, set the `CHESS_COACH_DATA` variable.
+Everything is stored in files on your computer, with no database to install. The source code version uses the `games/` folder inside the project. The `.exe` uses `.chess-coach\games` in your user folder, or the `games` folder next to it if there is one. Additional users are in `usuarios/` inside that folder. To back up or move to another computer, copy that folder. To store it elsewhere, set the `CHESS_COACH_DATA` variable.
 
 ## About ratings and accuracy
 
@@ -121,6 +145,8 @@ Use the Python from the environment created on the first run: `~/.chess-coach/ve
 ```
 python -m unittest                      # tests, using the installed Stockfish
 python scripts/generate_puzzles.py      # rebuilds the puzzle pack
+python tests/check_colors.py            # checks contrast in every theme and board
+python scripts/build_exe.py             # builds the executable (requires pyinstaller)
 python app/coach_cli.py live            # current position in the terminal
 python app/coach_cli.py fen "<FEN>"     # analyses a position
 ```
@@ -128,6 +154,7 @@ python app/coach_cli.py fen "<FEN>"     # analyses a position
 | Path | Contents |
 | --- | --- |
 | `app/server.py` | API and sessions |
+| `app/store.py` | users and saved data |
 | `app/coach.py` | move classification and explanations |
 | `app/progress.py` | statistics and diary |
 | `app/lan.py` | local network games |

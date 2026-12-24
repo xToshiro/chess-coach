@@ -21,7 +21,7 @@ class Safe { constructor(s) { this.s = s; } toString() { return this.s; } }
 export const esc = v => v instanceof Safe ? v.s : Array.isArray(v) ? v.map(esc).join("") : v == null || v === false ? "" :
   String(v).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`).replace(/[♔-♞]/g, c => {
     const i = FIGURES.indexOf(c);
-    return i < 0 ? c : `<img class="fig" src="/pieces/${i < 5 ? "w" : "b"}${"KQRBN"[i % 5]}.svg" alt="${FIGURE_NAMES[i % 5]} ">`;
+    return i < 0 ? c : `<img class="fig" src="/pieces/${i < 5 ? "w" : "b"}${"KQRBN"[i % 5]}.svg" alt="${FIGURE_NAMES[i % 5]} ${i < 5 ? "das brancas" : "das pretas"} ">`;
   });
 export const h = (s, ...v) => new Safe(s.reduce((a, t, i) => a + esc(v[i - 1]) + t));
 export const $ = (sel, root = main) => root.querySelector(sel);

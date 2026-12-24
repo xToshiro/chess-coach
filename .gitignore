@@ -8,3 +8,6 @@ engine/
 games/
 # Livros opcionais, ver README
 books/polyglot/
+# Gerado por scripts/build_exe.py
+dist/
+/ChessCoach.exe

@@ -12,15 +12,25 @@ O Chess Coach começou como um projeto pessoal, feito para ajudar o autor a trei
 
 ## Instalar
 
+### Windows, do jeito fácil
+
+Baixe o `ChessCoach.exe` na página de [Releases](https://github.com/xToshiro/chess-coach/releases/latest) e dê dois cliques. Não precisa de Python.
+
+O arquivo não tem assinatura digital, então o Windows pode mostrar o aviso "O Windows protegeu o computador". Se você baixou desta página, escolha **Mais informações > Executar assim mesmo**.
+
+### Pelo código (Windows, Linux e macOS)
+
 1. Tenha o [Python](https://www.python.org/downloads/) 3.9 ou mais novo. No Windows, se ele faltar, o `ChessCoach.bat` oferece a instalação.
 2. Baixe este projeto em **Code > Download ZIP** e extraia a pasta (ou use `git clone`).
 3. Abra:
    - **Windows:** dois cliques em `ChessCoach.bat`
    - **Linux e macOS:** `sh chess-coach.sh`
 
-Na primeira vez ele baixa as dependências e o [Stockfish 19](https://stockfishchess.org/) oficial, o que pode levar alguns minutos. Depois abre direto no navegador. Para encerrar, feche a janela do terminal.
+### Na primeira vez
 
-As dependências ficam em `.chess-coach`, na sua pasta de usuário, e não dentro do projeto. Assim você pode copiar ou sincronizar a pasta do projeto entre computadores: cada um prepara o próprio ambiente na primeira vez e o recria se algo quebrar.
+O programa baixa o que falta: as dependências (só na versão pelo código) e o [Stockfish 19](https://stockfishchess.org/) oficial, o que pode levar alguns minutos. Depois abre direto no navegador. Para encerrar, feche a janela do terminal.
+
+Na versão pelo código, as dependências ficam em `.chess-coach`, na sua pasta de usuário, e não dentro do projeto. Assim você pode copiar ou sincronizar a pasta do projeto entre computadores: cada um prepara o próprio ambiente na primeira vez e o recria se algo quebrar.
 
 ## Tutorial
 
@@ -29,6 +39,12 @@ As dependências ficam em `.chess-coach`, na sua pasta de usuário, e não dentr
 Na primeira vez, escolha entre Iniciante, Casual, Intermediário e Avançado. A tela **Início** passa a sugerir um treino diário: problemas, uma abertura e uma partida.
 
 ![Tela inicial](docs/images/home.png)
+
+Em **Mudar metas**, defina quantos problemas, aberturas e partidas quer por dia e quantos dias por semana.
+
+Se mais gente usa o computador, clique no seu nome no menu lateral, ou em **Trocar usuário**, e depois em **Novo usuário**. Cada um tem suas partidas, seu nível, seu rating, suas metas e seu progresso. Não há senha: os usuários servem para organizar o treino, não para escondê-lo.
+
+![Tela de usuários](docs/images/users.png)
 
 ### 2. Jogue uma partida
 
@@ -51,6 +67,8 @@ Durante a partida com o treinador:
 | **Checkpoint** | Marca o momento para você voltar e tentar outra continuação |
 | **Mostrar barra** | Mostra a barra de avaliação em tempo real |
 | **Tentar de novo** | Refaz o lance que o treinador acabou de criticar |
+
+Para planejar no tabuleiro, arraste com o **botão direito** para desenhar uma seta, ou clique com ele numa casa para marcá-la com um círculo. Repita para apagar um desenho, ou clique com o botão esquerdo no tabuleiro para apagar todos. Funciona em todos os tabuleiros.
 
 ### 3. Revise
 
@@ -76,6 +94,12 @@ No fim, clique em **Revisar partida**. Você vê sua precisão, o gráfico da pa
 
 ![Tela de progresso](docs/images/progress.png)
 
+### 7. Deixe do seu jeito
+
+Em **Aparência**, escolha um tema escuro (Índigo, Grafite), um claro (Claro, Papel) ou o Automático, que segue o do sistema. O tabuleiro tem seis conjuntos de cores, e qualquer um combina com qualquer tema. A escolha fica guardada em cada usuário.
+
+![Tela de aparência no tema claro](docs/images/themes.png)
+
 ### E mais
 
 - **Análise:** tabuleiro livre com o motor. Aceita PGN e FEN.
@@ -96,7 +120,7 @@ O acesso pela rede só existe enquanto a sala está aberta e mostra apenas a par
 
 ## Seus dados
 
-Tudo fica na pasta `games/`. Para fazer backup ou trocar de computador, copie essa pasta. Para guardar em outro lugar, defina a variável `CHESS_COACH_DATA`.
+Tudo fica em arquivos no seu computador, sem banco de dados para instalar. A versão pelo código usa a pasta `games/` dentro do projeto. O `.exe` usa `.chess-coach\games`, na sua pasta de usuário, ou a pasta `games` que estiver ao lado dele. Os usuários adicionais ficam em `usuarios/`, dentro dessa pasta. Para fazer backup ou trocar de computador, copie essa pasta. Para guardar em outro lugar, defina a variável `CHESS_COACH_DATA`.
 
 ## Sobre rating e precisão
 
@@ -119,6 +143,8 @@ Use o Python do ambiente criado na primeira abertura: `~/.chess-coach/venv/bin/p
 ```
 python -m unittest                      # testes, usam o Stockfish instalado
 python scripts/generate_puzzles.py      # recria o pacote de problemas
+python tests/check_colors.py            # confere o contraste de cada tema e tabuleiro
+python scripts/build_exe.py             # gera o executável (exige pyinstaller)
 python app/coach_cli.py live            # posição atual no terminal
 python app/coach_cli.py fen "<FEN>"     # analisa uma posição
 ```
@@ -126,6 +152,7 @@ python app/coach_cli.py fen "<FEN>"     # analisa uma posição
 | Caminho | Conteúdo |
 | --- | --- |
 | `app/server.py` | API e sessões |
+| `app/store.py` | usuários e dados salvos |
 | `app/coach.py` | classificação e explicação dos lances |
 | `app/progress.py` | estatísticas e diário |
 | `app/lan.py` | partidas na rede local |
