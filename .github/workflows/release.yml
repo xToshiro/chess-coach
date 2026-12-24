@@ -9,8 +9,8 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7 # a v4 não lê repositórios SHA-256, como este
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
       - run: pip install -r requirements.txt pyinstaller
@@ -18,3 +18,4 @@ jobs:
       - run: gh release create ${{ github.ref_name }} dist/ChessCoach.exe --title "Chess Coach ${{ github.ref_name }}" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
