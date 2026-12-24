@@ -5,6 +5,7 @@ import tempfile
 import unittest
 import urllib.error
 import urllib.request
+from unittest import mock
 
 os.environ["CHESS_COACH_LAN"] = "127.0.0.1"
 os.environ["CHESS_COACH_DATA"] = tempfile.mkdtemp()
@@ -12,7 +13,7 @@ os.environ["CHESS_COACH_DATA"] = tempfile.mkdtemp()
 import chess  # noqa: E402
 from fastapi import HTTPException  # noqa: E402
 
-from app import coach, content, lan, rating, server as srv, store  # noqa: E402
+from app import coach, content, lan, online, rating, server as srv, store  # noqa: E402
 from scripts import tactics  # noqa: E402
 from tests import check_colors  # noqa: E402
 
@@ -351,6 +352,106 @@ class RatedTest(unittest.TestCase):
         ratings = [b["rating"] for b in content.BOTS]
         self.assertEqual(ratings, sorted(ratings))
         self.assertEqual(len({b["id"] for b in content.BOTS}), len(ratings))
+
+
+class OnlineTest(unittest.TestCase):
+    PGN = '[White "Ana"]\n[Black "Rival"]\n[Result "0-1"]\n\n1. f3 { [%clk 0:03:00] } e5 2. g4 Qh4# 0-1\n'
+
+    def fetch(self, site, answers):
+        """Troca a internet por respostas prontas, no formato de cada site."""
+        def opened(url, accept):
+            for part, answer in answers.items():
+                if part in url:
+                    if isinstance(answer, Exception):
+                        raise answer
+                    return json.dumps(answer).encode()
+            raise AssertionError(url)
+
+        with mock.patch.object(online, "_open", opened):
+            return srv.api_online(srv.OnlineRequest(site=site, name="Ana"))
+
+    def lichess(self):
+        return self.fetch("lichess", {"api/games/user/Ana?": {
+            "id": "abcd1234", "variant": "standard", "speed": "blitz", "status": "mate", "winner": "black",
+            "createdAt": 1766000000000, "moves": "f3 e5 g4 Qh4#", "pgn": self.PGN,
+            "players": {"white": {"user": {"name": "Ana"}}, "black": {"aiLevel": 3}}}})
+
+    def test_chesscom_games(self):
+        base = "https://api.chess.com/pub/player/ana/games/"
+        game = {"url": "https://www.chess.com/game/live/1", "rules": "chess", "time_class": "rapid", "end_time": 1766000000,
+                "pgn": self.PGN, "white": {"username": "Rival", "result": "timeout"}, "black": {"username": "Ana", "result": "win"}}
+        games = self.fetch("chesscom", {
+            "archives": {"archives": ["https://exemplo.com/2025/11", base + "2025/12"]},
+            "2025/12": {"games": [{**game, "rules": "bughouse"}, game]}})
+        self.assertEqual([(g["color"], g["winner"], g["reason"], g["speed"]) for g in games], [("black", "black", "tempo", "Rápida")])
+        self.assertEqual(store.load_training()["accounts"]["chesscom"], "Ana")
+
+    def test_import_review_and_mistakes(self):
+        game = self.lichess()[0]
+        self.assertEqual((game["black"], game["reason"], game["session"]), ("Stockfish nível 3", "xeque-mate", None))
+        before = srv.api_home()["stats"]
+        game.pop("session")
+        s = srv.api_import(srv.ImportRequest(site="lichess", **game))
+        self.assertEqual((s["status"], s["color"], len(s["moves"])), ("finished", "white", 4))
+        # Não vira uma segunda cópia, nem conta como treino de hoje ou partida contra o app.
+        self.assertEqual(srv.api_import(srv.ImportRequest(site="lichess", **game))["id"], s["id"])
+        self.assertEqual(self.lichess()[0]["session"], s["id"])
+        self.assertEqual(srv.api_home()["stats"], before)
+        for ply in range(1, 5):
+            srv.api_coach(s["id"], srv.PlyRequest(ply=ply))
+        r = srv.api_review(s["id"])
+        self.assertGreaterEqual(r["new_mistakes"], 1)
+        self.assertTrue(srv.api_progress()["motifs"])
+        self.assertIn("Ana", srv.pgn_of(store.load_session(s["id"])))
+        self.assertEqual(create(kind="puzzles", source="mine", game=s["id"])["title"], "Meus erros")
+        branch = srv.api_branch(s["id"], srv.BranchRequest(ply=2, kind="play"))
+        self.assertEqual((branch["color"], branch["status"]), ("white", "active"))
+
+    def test_friendly_errors(self):
+        for error, text in [(urllib.error.HTTPError("", 404, "", None, None), "Não encontrei"),
+                            (urllib.error.HTTPError("", 429, "", None, None), "pausa"),
+                            (urllib.error.URLError("sem rede"), "internet"), (ValueError(), "resposta")]:
+            with self.assertRaises(srv.HTTPException) as e:
+                self.fetch("lichess", {"": error})
+            self.assertIn(text, e.exception.detail)
+        with self.assertRaises(srv.HTTPException):
+            srv.api_online(srv.OnlineRequest(site="lichess", name="../account"))
+        with self.assertRaises(srv.HTTPException):
+            game = {**self.lichess()[0], "url": "https://exemplo.com/x"}
+            srv.api_import(srv.ImportRequest(site="lichess", **{k: v for k, v in game.items() if k != "session"}))
+
+
+class OpeningReviewTest(unittest.TestCase):
+    def drill(self, ref, day, errors=0, guided=False):
+        return {"kind": "opening", "status": "finished", "ref": ref, "guided": guided, "errors": errors, "finished_at": day + "T10:00:00"}
+
+    def test_schedule(self):
+        plan = srv.opening_plan([self.drill("italiana", "2026-01-01", guided=True)])
+        self.assertEqual(plan["italiana"]["due"], "2026-01-02")
+        days = [self.drill("italiana", "2026-01-02"), self.drill("italiana", "2026-01-03")]
+        self.assertEqual(srv.opening_plan(days)["italiana"]["due"], "2026-01-06")  # a segunda sem erro espera três dias
+        days.append(self.drill("italiana", "2026-01-06", errors=2))
+        self.assertEqual(srv.opening_plan(days)["italiana"]["due"], "2026-01-07")
+        # Rever a explicação não adia a prática.
+        days.append(self.drill("italiana", "2026-01-20", guided=True))
+        self.assertEqual(srv.opening_plan(days)["italiana"]["due"], "2026-01-07")
+
+    def test_most_missed_first(self):
+        refs = [o["id"] for o in srv.OPENINGS[:3]]
+        plan = srv.opening_plan([self.drill(refs[0], "2025-01-01"), self.drill(refs[1], "2025-02-01", errors=3),
+                                 self.drill(refs[2], "2999-01-01")])
+        self.assertEqual(srv.openings_due(plan), [refs[1], refs[0]])
+
+    def test_missed_moves_are_listed(self):
+        s = create(kind="opening", ref="italiana")
+        move(s, "d2d4")
+        r = move(s, "d2d4")
+        self.assertEqual((r["errors"], r["missed"]), (2, ["1. e4"]))
+        while s["status"] == "active":
+            s = move(s, s["line"][len(s["moves"])])
+            s = srv.api_reply(s["id"])
+        tomorrow = (srv.date.today() + srv.timedelta(days=1)).isoformat()
+        self.assertEqual(s["due"], tomorrow)
 
 
 class RushTest(unittest.TestCase):

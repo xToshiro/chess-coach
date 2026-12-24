@@ -2,7 +2,7 @@
 
 **English** | [Português](README.pt-BR.md)
 
-A chess trainer that runs on your own computer, from beginner to advanced. Play a game, understand your mistakes and train on them. Once installed it works offline, and your games never leave your machine.
+A chess trainer that runs on your own computer, from beginner to advanced. Play a game, understand your mistakes and train on them. Once installed it works offline (only importing online games needs the internet), and your games never leave your machine.
 
 ![A game with the coach explaining a mistake](docs/images/coach.png)
 
@@ -88,7 +88,9 @@ Pick what to train: checkmates, winning material, **sacrifices**, **long calcula
 
 ### 5. Learn openings and endgames
 
-**Aberturas** (Openings) has 69 lines for White and Black, grouped by family, with search and filters by colour and level. *Aprender* (Learn) shows each move and *Praticar* (Practise) asks you to remember it. **Finais** (Endgames) has eight essential endings to play against the engine.
+**Aberturas** (Openings) has 69 lines for White and Black, grouped by family, with search and filters by colour and level. *Aprender* (Learn) shows each move and *Praticar* (Practise) asks you to remember it. Lines come back for review: the next day if you slip, and further and further apart as you get them right.
+
+**Finais** (Endgames) has 21 endings to play against the engine: basic checkmates, king and pawns, rooks, queen and bishops.
 
 ![Openings](docs/images/openings.png)
 
@@ -106,7 +108,8 @@ In **Aparência** (Appearance), choose a dark theme (*Índigo*, *Grafite*), a li
 
 ### More
 
-- **Análise** (Analysis): a free board with the engine. Accepts PGN and FEN.
+- **Your chess.com and Lichess games**: in **Análise** (Analysis), type your username and import your latest games. The coach reviews them, and your mistakes become puzzles. Only the username is sent, and only to the site you pick.
+- **Análise** also has a free board with the engine, and accepts PGN and FEN.
 - **Histórico** (History): every saved game, ready to continue or review.
 - **Chess960**: play from a random starting position.
 
@@ -160,6 +163,7 @@ python app/coach_cli.py fen "<FEN>"     # analyses a position
 | `app/coach.py` | move classification and explanations |
 | `app/progress.py` | statistics and diary |
 | `app/lan.py` | local network games |
+| `app/online.py` | public games from chess.com and Lichess |
 | `app/rating.py` | ratings per game type |
 | `app/engine.py` | Stockfish and opponents |
 | `app/content.py` | opponents, openings and endgames |

@@ -2,7 +2,7 @@
 
 [English](README.md) | **Português**
 
-Treinador de xadrez que roda no seu computador, do iniciante ao avançado. Você joga, entende seus erros e treina em cima deles. Depois de instalado, funciona sem internet, e suas partidas ficam só na sua máquina.
+Treinador de xadrez que roda no seu computador, do iniciante ao avançado. Você joga, entende seus erros e treina em cima deles. Depois de instalado, funciona sem internet (só importar partidas de outros sites precisa dela), e suas partidas ficam só na sua máquina.
 
 ![Uma partida com o treinador explicando um erro](docs/images/coach.png)
 
@@ -86,7 +86,9 @@ Escolha o tipo que quer treinar: xeque-mate, ganhar material, **sacrifício**, *
 
 ### 5. Aprenda aberturas e finais
 
-**Aberturas** traz 69 linhas para brancas e pretas, agrupadas por família, com busca e filtros por cor e nível. *Aprender* mostra cada lance e *Praticar* pede que você se lembre. **Finais** traz oito finais essenciais para jogar contra o motor.
+**Aberturas** traz 69 linhas para brancas e pretas, agrupadas por família, com busca e filtros por cor e nível. *Aprender* mostra cada lance e *Praticar* pede que você se lembre. As linhas voltam para revisão: no dia seguinte se você errar, e cada vez mais espaçadas quando acerta.
+
+**Finais** traz 21 posições para jogar contra o motor: mates básicos, rei e peões, torres, dama e bispos.
 
 ![Aberturas](docs/images/openings.png)
 
@@ -104,7 +106,8 @@ Em **Aparência**, escolha um tema escuro (Índigo, Grafite), um claro (Claro, P
 
 ### E mais
 
-- **Análise:** tabuleiro livre com o motor. Aceita PGN e FEN.
+- **Suas partidas do chess.com e do Lichess:** em **Análise**, escreva seu usuário e importe as últimas partidas. O treinador revisa, e seus erros viram problemas. Só o nome de usuário é enviado, e só para o site escolhido.
+- **Análise** também tem um tabuleiro livre com o motor e aceita PGN e FEN.
 - **Histórico:** todas as partidas salvas, para continuar ou revisar.
 - **Chess960:** jogue a partir de uma posição inicial sorteada.
 
@@ -158,6 +161,7 @@ python app/coach_cli.py fen "<FEN>"     # analisa uma posição
 | `app/coach.py` | classificação e explicação dos lances |
 | `app/progress.py` | estatísticas e diário |
 | `app/lan.py` | partidas na rede local |
+| `app/online.py` | partidas públicas do chess.com e do Lichess |
 | `app/rating.py` | rating por modalidade |
 | `app/engine.py` | Stockfish e adversários |
 | `app/content.py` | adversários, aberturas e finais |

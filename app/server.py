@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 
 from app import coach, lan, progress, rating, store
 from app.books import OpeningDatabase, PolyglotManager
+from app import online
 from app.content import BOTS, ENDGAMES, OPENINGS, PROFILES, TIMES
 from app.engine import EngineManager
 
@@ -90,7 +91,7 @@ def user_from_cookie(headers: Dict[bytes, bytes]) -> Optional[str]:
     return store.pick_user(cookie_parser(headers.get(b"cookie", b"").decode("latin-1")).get(USER_COOKIE))
 
 
-app = FastAPI(title="Chess Coach", version="2.2.0", lifespan=lifespan)
+app = FastAPI(title="Chess Coach", version="2.3.0", lifespan=lifespan)
 app.add_middleware(UserContext, pick=user_from_cookie)
 # Só aceita acesso desta máquina, mesmo se outro site tentar apontar para cá.
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
@@ -292,7 +293,7 @@ def pgn_of(s: Dict[str, Any]) -> str:
     names = {"white": "Brancas", "black": "Pretas"}
     if s["kind"] in ("play", "endgame"):
         names = {"white": you, "black": bot} if s["color"] == "white" else {"white": bot, "black": you}
-    if s["kind"] == "friend":
+    if s["kind"] in ("friend", "import"):
         names = {s["color"]: s["names"]["host"], other_side(s["color"]): s["names"]["guest"]}
     game.headers.update(
         {
@@ -346,6 +347,10 @@ def view(s: Dict[str, Any], **extra: Any) -> Dict[str, Any]:
         ply = len(s["moves"])
         out["next"] = line[ply] if s["guided"] and ply < len(line) else None
         out["idea"] = OPENING_BY_ID[s["ref"]]["idea"]
+        if s["status"] == "finished":
+            plan = opening_plan(store.all_sessions())
+            out["due"] = plan[s["ref"]]["due"]
+            out["due_next"] = next(iter(openings_due(plan)), None)
     if s["kind"] == "endgame":
         out["idea"] = ENDGAME_BY_ID[s["ref"]]["idea"]
     out.update(extra)
@@ -441,6 +446,26 @@ class CreateRequest(BaseModel):
     chess960: bool = False
     versus: bool = False  # sem ajuda e valendo rating
     game: Optional[str] = None  # só os erros desta partida
+
+
+class OnlineRequest(BaseModel):
+    site: str = Field(max_length=20)
+    name: str = Field(max_length=60)
+
+
+class ImportRequest(BaseModel):
+    """Uma partida como veio de /api/online."""
+
+    site: str = Field(max_length=20)
+    url: str = Field(max_length=200)
+    color: str = Field(pattern="^(white|black)$")
+    white: str = Field(max_length=60)
+    black: str = Field(max_length=60)
+    winner: Optional[str] = Field(default=None, pattern="^(white|black)$")
+    reason: str = Field(max_length=60)
+    played_at: datetime
+    speed: str = Field(max_length=40)
+    pgn: str = Field(max_length=200_000)
 
 
 class MoveRequest(BaseModel):
@@ -630,7 +655,7 @@ def progress_overview(sessions: List[Dict[str, Any]], training: Dict[str, Any]) 
             for r in s["results"]:
                 days.add(r["at"][:10])
                 solved_today += r["at"][:10] == today.isoformat()
-        if done and s["kind"] != "puzzles":
+        if done and s["kind"] not in ("puzzles", "import"):  # partidas de outro site não são treino de hoje
             days.add(done[:10])
             if done[:10] == today.isoformat():
                 opening_today += s["kind"] == "opening"
@@ -665,6 +690,7 @@ def progress_overview(sessions: List[Dict[str, Any]], training: Dict[str, Any]) 
         "puzzles_solved": sum(r["ok"] for r in results),
         "puzzles_tried": len(results),
         "mistakes_due": len(due),
+        "openings_due": len(openings_due(opening_plan(sessions))),
         "today": {
             "puzzles": min(solved_today, goals["puzzles"]),
             "openings": min(opening_today, goals["openings"]),
@@ -673,6 +699,33 @@ def progress_overview(sessions: List[Dict[str, Any]], training: Dict[str, Any]) 
         "goals": goals,
         "week": sum(monday <= d <= today.isoformat() for d in days),
     }
+
+
+def opening_plan(sessions: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    """Revisão espaçada das aberturas, a partir das linhas já concluídas.
+
+    Quem aprende uma linha a pratica no dia seguinte. Sem erros, ela volta cada vez mais
+    tarde; com erro, volta no dia seguinte.
+    """
+    plan: Dict[str, Dict[str, Any]] = {}
+    drills = [s for s in sessions if s["kind"] == "opening" and s["status"] == "finished" and s["ref"] in OPENING_BY_ID]
+    for s in sorted(drills, key=lambda s: s["finished_at"]):
+        p = plan.setdefault(s["ref"], {"streak": 0, "errors": 0, "due": None})
+        if s["guided"]:
+            days = None if p["due"] else 1  # rever a explicação não adia a prática
+        else:
+            p["errors"] += s["errors"]
+            p["streak"] = 0 if s["errors"] else p["streak"] + 1
+            days = REVIEW_DAYS[min(p["streak"], len(REVIEW_DAYS)) - 1] if p["streak"] else 1
+        if days:
+            p["due"] = (date.fromisoformat(s["finished_at"][:10]) + timedelta(days=days)).isoformat()
+    return plan
+
+
+def openings_due(plan: Dict[str, Dict[str, Any]]) -> List[str]:
+    """As que já venceram, começando pelas que você mais erra."""
+    today = date.today().isoformat()
+    return sorted((o for o, p in plan.items() if p["due"] <= today), key=lambda o: (-plan[o]["errors"], plan[o]["due"]))
 
 
 def suggested_bot(sessions: List[Dict[str, Any]], profile: Dict[str, Any]) -> int:
@@ -709,7 +762,11 @@ def api_home() -> Dict[str, Any]:
                 mastered.append(s["ref"])
     level = min(4, profile["puzzles"])
     fitting = [o for o in OPENINGS if o["level"] <= level]
-    next_opening = min(fitting, key=lambda o: (o["id"] in mastered, drilled.get(o["id"], 0), -o["level"]))
+    plan = opening_plan(sessions)
+    due = openings_due(plan)
+    next_opening = OPENING_BY_ID[due[0]] if due else min(
+        fitting, key=lambda o: (o["id"] in mastered, drilled.get(o["id"], 0), -o["level"])
+    )
     return {
         "user": find_user(store.load_users(), store.USER.get() or ""),
         "profile": training["profile"],
@@ -724,8 +781,11 @@ def api_home() -> Dict[str, Any]:
         "times": TIMES,
         "ratings": rating.table(training["ratings"]),
         "openings": [
-            {**o, "drills": drilled.get(o["id"], 0), "mastered": o["id"] in mastered} for o in OPENINGS
+            {**o, "drills": drilled.get(o["id"], 0), "mastered": o["id"] in mastered,
+             "due": plan.get(o["id"], {}).get("due")} for o in OPENINGS
         ],
+        "openings_due": due,
+        "accounts": training.get("accounts", {}),
         "puzzle_types": puzzle_menu(),
         "endgames": [
             {**e, "done": any(s["kind"] == "endgame" and s["ref"] == e["id"] and s.get("success") for s in sessions)}
@@ -885,6 +945,60 @@ def import_pgn(s: Dict[str, Any], text: str) -> None:
     s["headers"] = {k: game.headers[k] for k in ("White", "Black", "Date", "Result") if k in game.headers}
 
 
+@app.post("/api/online")
+def api_online(req: OnlineRequest) -> List[Dict[str, Any]]:
+    """Lista as últimas partidas públicas de um jogador. Nada é salvo além do nome."""
+    name = req.name.strip()
+    try:
+        games = online.fetch(req.site, name)
+    except online.OnlineError as exc:
+        raise bad(str(exc))
+    with store.LOCK:
+        training = store.load_training()
+        training.setdefault("accounts", {})[req.site] = name
+        store.save_training(training)
+    known = {s["url"]: s["id"] for s in store.all_sessions() if s["kind"] == "import"}
+    return [{**g, "session": known.get(g["url"])} for g in games]
+
+
+@app.post("/api/import")
+def api_import(req: ImportRequest) -> Dict[str, Any]:
+    """Guarda uma partida de outro site, para o treinador revisar como se fosse daqui."""
+    if req.site not in online.SITES or not req.url.startswith(online.URLS[req.site]):
+        raise bad("Partida de um site desconhecido.")
+    played = req.played_at.replace(tzinfo=None).isoformat(timespec="seconds")
+    foe = req.black if req.color == "white" else req.white
+    with store.LOCK:
+        for old in store.all_sessions():
+            if old["kind"] == "import" and old["url"] == req.url:
+                return view(old)
+        s: Dict[str, Any] = {
+            "id": store.new_id(),
+            "kind": "import",
+            "created_at": played,
+            "finished_at": played,
+            "status": "finished",
+            "initial_fen": chess.STARTING_FEN,
+            "moves": [],
+            "color": req.color,
+            "coach": True,
+            "url": req.url,
+            "names": {"host": req.white if req.color == "white" else req.black, "guest": foe},
+            "label": f"{online.SITES[req.site]}, {req.speed.lower()}",
+            "outcome": {
+                "result": {"white": "1-0", "black": "0-1", None: "1/2-1/2"}[req.winner],
+                "winner": req.winner,
+                "reason": req.reason,
+            },
+        }
+        import_pgn(s, req.pgn)
+        if not s["moves"]:
+            raise bad("Esta partida não tem lances.")
+        s["title"] = f"Partida contra {foe}"
+        store.save_session(s)
+    return view(s)
+
+
 def editable(sid: str) -> Dict[str, Any]:
     s = store.load_session(sid)
     if s["status"] != "active":
@@ -925,6 +1039,11 @@ def make_move(sid: str, req: MoveRequest, guest: bool = False) -> Dict[str, Any]
             expected = chess.Move.from_uci(s["line"][len(s["moves"])])
             if move != expected:
                 s["errors"] += 1
+                missed = s.setdefault("missed", [])
+                number = f"{board.fullmove_number}{'.' if board.turn else '...'}"
+                name = f"{number} {coach.fig(board.san(expected), board.turn)}"
+                if name not in missed:
+                    missed.append(name)
                 store.save_session(s)
                 return view(
                     s,
@@ -1099,9 +1218,9 @@ def api_review(sid: str) -> Dict[str, Any]:
         if any("feedback" not in m for m in s["moves"]):
             raise bad("Ainda há lances sem avaliação.", 409)
         s["summary"] = coach.summarize(s["moves"], s["color"])
-        if s["kind"] == "friend":
+        if s["kind"] in ("friend", "import"):
             s["summary"]["advice"] = s["summary"]["advice"].replace(coach.NEXT_LEVEL, "").strip()
-        added = collect_mistakes(s) if s["kind"] in ("play", "friend") else 0
+        added = collect_mistakes(s) if s["kind"] in ("play", "friend", "import") else 0
         store.save_session(s)
         return view(s, new_mistakes=added)
 

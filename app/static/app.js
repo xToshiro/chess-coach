@@ -50,6 +50,8 @@ function status(s) {
   if (s.kind === "endgame") return s.success ? "Objetivo cumprido" : "Não deu desta vez";
   return s.outcome.winner === null ? "Empate" : (s.outcome.winner === s.color ? "Vitória" : "Derrota") + ` por ${s.outcome.reason}`;
 }
+// "hoje", "amanhã" ou "em 7 dias", para uma data como 2026-01-31.
+const inDays = day => { const n = Math.round((new Date(day + "T12:00") - new Date(new Date().toLocaleDateString("sv") + "T12:00")) / 864e5); return n <= 0 ? "hoje" : n === 1 ? "amanhã" : `em ${n} dias`; };
 const sessionRow = s => h`<div class="session">${mini(s.fen, s.view)}
   <div><a href="#/s/${s.id}">${s.title}</a><div class="muted small">${labelled(s) ? labelled(s) + ". " : ""}${status(s)}${s.accuracy != null ? `, precisão ${num(s.accuracy)}%` : ""}${s.checkpoints ? `, ${s.checkpoints} checkpoint${s.checkpoints > 1 ? "s" : ""}` : ""}</div></div>
   <span class="muted small when">${when(s.updated_at)}</span>
@@ -170,7 +172,7 @@ async function home() {
       <section>
         <ol class="plan panel">
           ${!g.puzzles ? "" : step(met("puzzles"), "wQ", "Aquecer com problemas", `${t.puzzles} de ${g.puzzles} hoje` + (st.mistakes_due ? `. Você tem ${st.mistakes_due} ${st.mistakes_due > 1 ? "erros seus" : "erro seu"} para rever.` : ""), "puzzles", "Resolver")}
-          ${!g.openings ? "" : step(met("openings"), op.color[0] + "B", `Praticar: ${op.name}`, count("openings", `Você joga de ${COLOR[op.color]}. ${op.idea}`), "opening", "Praticar")}
+          ${!g.openings ? "" : step(met("openings"), op.color[0] + "B", `${d.openings_due.length ? "Rever" : "Praticar"}: ${op.name}`, count("openings", `${d.openings_due.length ? (d.openings_due.length > 1 ? `${d.openings_due.length} aberturas para rever hoje. ` : "Hora de rever esta linha. ") : ""}Você joga de ${COLOR[op.color]}. ${op.idea}`), "opening", "Praticar")}
           ${!g.games ? "" : step(met("games"), "wP", `Jogar contra ${bot.name}`, count("games", `${bot.tag}. ${bot.about} A cor é sorteada.`), "game", "Jogar")}
         </ol>
         ${d.resume ? h`<h2>Continue de onde parou</h2><div class="list">${sessionRow(d.resume)}</div>` : ""}
@@ -279,20 +281,23 @@ const LEVEL_NAMES = ["", "Iniciante", "Casual", "Intermediário", "Avançado"];
 const FAMILIES = { "e4-e5": "1.e4 e5", siciliana: "Siciliana", "e4-outras": "Outras defesas contra 1.e4", d4: "1.d4", flanco: "Aberturas de flanco" };
 const plain = t => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 async function openingsPage() {
-  const d = await api("/home");
+  const d = await api("/home"), due = d.openings_due;
   const card = o => h`<article class="card" data-card="${o.id}"><div data-line="${o.id}"></div>
-    <div><h3>${o.name}</h3><p class="small muted">${LEVEL_NAMES[o.level]}${o.mastered ? ". Dominada" : o.drills ? `. Praticada ${o.drills}x` : ""}</p><p class="small">${o.idea}</p>
+    <div><h3>${o.name}</h3><p class="small muted">${LEVEL_NAMES[o.level]}${o.mastered ? ". Dominada" : o.drills ? `. Praticada ${o.drills}x` : ""}${o.due ? `. Rever ${inDays(o.due)}` : ""}</p><p class="small">${o.idea}</p>
     <div class="row"><button class="${o.drills ? "" : "primary"}" data-o="${o.id}" data-g="1">Aprender</button><button class="${o.drills ? "primary" : ""}" data-o="${o.id}">Praticar</button></div></div></article>`;
   const group = (color, title) => h`<section data-group><h2>${title}</h2>${Object.entries(FAMILIES).map(([f, name]) => {
     const list = d.openings.filter(o => o.color === color && o.family === f).sort((a, b) => a.level - b.level);
     return list.length ? h`<section data-group><h3 class="muted">${name}</h3><div class="cards">${list.map(card)}</div></section>` : "";
   })}</section>`;
   put(main, h`<div class="page"><header><h1>Aberturas</h1><p class="muted">Aprender mostra cada lance. Praticar pede que você se lembre.</p></header>
+    ${d.openings.some(o => o.due) ? h`<section class="panel row between"><div><h2>Revisão de hoje</h2><p class="muted small">${due.length ? `${due.length > 1 ? `${due.length} linhas` : "1 linha"} para rever, começando pelas que você mais erra: ${due.slice(0, 3).map(id => d.openings.find(o => o.id === id).name).join(", ")}${due.length > 3 ? "..." : "."}` : `Tudo em dia. A próxima volta ${inDays(d.openings.map(o => o.due).filter(Boolean).sort()[0])}.`}</p></div>
+      <button class="primary" id="due" ${due.length ? "" : "disabled"}>Rever agora</button></section>` : ""}
     <div class="filters"><input type="text" id="find" aria-label="Buscar abertura" placeholder="Buscar pelo nome">
       <select id="side" aria-label="Cor"><option value="">Brancas e pretas</option><option value="white">De brancas</option><option value="black">De pretas</option></select>
       <select id="level" aria-label="Nível"><option value="">Todos os níveis</option>${LEVEL_NAMES.slice(1).map((n, i) => h`<option value="${i + 1}">${n}</option>`)}</select></div>
     ${group("white", "De brancas")}${group("black", "De pretas")}<p class="empty" id="none" hidden>Nenhuma abertura encontrada.</p></div>`);
   for (const o of d.openings) put($(`[data-line="${o.id}"]`), mini(o.fen, o.color));
+  if ($("#due")) $("#due").onclick = () => start({ kind: "opening", ref: due[0] });
   main.querySelectorAll("[data-o]").forEach(b => b.onclick = () => start({ kind: "opening", ref: b.dataset.o, guided: !!b.dataset.g }));
   const filter = () => {
     const text = plain($("#find").value.trim()), side = $("#side").value, level = +$("#level").value;
@@ -307,28 +312,55 @@ async function openingsPage() {
   $("#find").oninput = $("#side").onchange = $("#level").onchange = filter;
 }
 
+const ENDGAME_GROUPS = { mates: "Mates básicos", peoes: "Rei e peões", torres: "Torres", pecas: "Dama e bispos" };
 async function endgamesPage() {
-  const d = await api("/home");
-  put(main, h`<div class="page"><header><h1>Finais</h1><p class="muted">Você joga contra o Stockfish em força máxima, sem margem para lances soltos.</p></header>
-    <div class="cards">${d.endgames.map(e => h`<article class="card">${mini(e.fen, e.color)}<div><h3>${e.name}</h3>
+  const d = await api("/home"), done = d.endgames.filter(e => e.done).length;
+  const card = e => h`<article class="card">${mini(e.fen, e.color)}<div><h3>${e.name}</h3>
       <p class="small muted">${LEVEL_NAMES[e.level]}. ${e.goal === "win" ? "Vença" : "Empate"} jogando de ${COLOR[e.color]}${e.done ? ". Concluído" : ""}</p><p class="small">${e.idea}</p>
-      <div class="row"><button class="${e.done ? "" : "primary"}" data-e="${e.id}">${e.done ? "Jogar de novo" : "Jogar"}</button></div></div></article>`)}</div></div>`);
+      <div class="row"><button class="${e.done ? "" : "primary"}" data-e="${e.id}">${e.done ? "Jogar de novo" : "Jogar"}</button></div></div></article>`;
+  put(main, h`<div class="page"><header><h1>Finais</h1><p class="muted">Você joga contra o Stockfish em força máxima, sem margem para lances soltos. ${done ? `${done} de ${d.endgames.length} concluídos.` : ""}</p></header>
+    ${Object.entries(ENDGAME_GROUPS).map(([g, name]) => h`<section><h2>${name}</h2><div class="cards">${d.endgames.filter(e => e.group === g).sort((a, b) => a.level - b.level).map(card)}</div></section>`)}</div>`);
   main.querySelectorAll("[data-e]").forEach(b => b.onclick = () => start({ kind: "endgame", ref: b.dataset.e }));
 }
 
 async function analysisPage() {
+  const { accounts } = await api("/home"), SITES = { chesscom: "chess.com", lichess: "Lichess" }, last = prefs.get("site", "chesscom");
   put(main, h`<div class="page"><header><h1>Análise</h1><p class="muted">Explore posições com o motor ou traga uma partida que você jogou em outro lugar.</p></header>
     <section class="panel"><h2>Tabuleiro livre</h2><div><button class="primary" id="free">Abrir tabuleiro</button></div></section>
+    <form class="panel" id="online"><section><h2>Suas partidas do chess.com ou do Lichess</h2><p class="muted">Traga suas últimas partidas para o treinador revisar. Os erros viram problemas e entram no seu progresso.</p>
+      <div class="row"><select name="site" aria-label="Site">${Object.entries(SITES).map(([id, n]) => h`<option value="${id}" ${id === last ? "selected" : ""}>${n}</option>`)}</select>
+        <input type="text" name="name" aria-label="Seu usuário no site" placeholder="Seu usuário no site" value="${accounts[last] || ""}" autocomplete="off" spellcheck="false" maxlength="30"><button class="primary">Buscar partidas</button></div>
+      <p class="muted small">Só o nome de usuário é enviado, e só para o site escolhido. Não precisa de senha.</p><div id="found" aria-live="polite"></div></section></form>
     <form class="panel" id="pgn"><section><h2>Importar partida (PGN)</h2><textarea name="pgn" rows="6" aria-label="PGN" placeholder="1. e4 e5 2. Nf3 Nc6 ..."></textarea>
       <div class="row"><button class="primary">Importar</button><label class="btn">Escolher arquivo<input type="file" accept=".pgn,.txt" hidden></label></div></section></form>
     <form class="panel" id="fen"><section><h2>Começar de uma posição (FEN)</h2><input type="text" name="fen" aria-label="FEN" placeholder="${START}"><div><button>Abrir posição</button></div></section></form></div>`);
   $("#free").onclick = () => start({ kind: "analysis" });
+  const online = $("#online"), box = $("#found");
+  online.elements.site.onchange = e => { prefs.set("site", e.target.value); online.elements.name.value = accounts[e.target.value] || ""; put(box, ""); };
+  online.onsubmit = async e => {
+    e.preventDefault();
+    const site = online.elements.site.value, name = online.elements.name.value.trim(), button = $("button", online);
+    if (!name) return toast("Escreva seu nome de usuário.");
+    button.disabled = true; put(box, h`<p class="muted">Buscando no ${SITES[site]}...</p>`);
+    try {
+      const games = await api("/online", { site, name });
+      accounts[site] = name;
+      const result = g => g.winner === null ? "Empate" : (g.winner === g.color ? "Vitória" : "Derrota") + ` por ${g.reason}`;
+      put(box, games.length ? h`<div class="list">${games.map((g, i) => h`<div class="session online"><div><strong>${g.white} x ${g.black}</strong><div class="muted small">${result(g)}. ${g.speed}, de ${COLOR[g.color]}</div></div>
+        <span class="muted small when">${when(g.played_at)}</span><button type="button" class="${g.session ? "" : "primary"}" data-game="${i}">${g.session ? "Abrir" : "Importar"}</button></div>`)}</div>` : h`<p class="empty">Nenhuma partida encontrada para esse usuário.</p>`);
+      box.querySelectorAll("[data-game]").forEach(b => b.onclick = guard(async () => {
+        const { session, ...game } = games[+b.dataset.game];
+        location.hash = "#/s/" + (session || (await api("/import", { site, ...game })).id);
+      }));
+    } catch (err) { put(box, h`<p class="empty">${err.message}</p>`); }
+    button.disabled = false;
+  };
   $("[type=file]").onchange = async e => { $("textarea").value = await e.target.files[0].text(); };
   $("#pgn").onsubmit = e => { e.preventDefault(); const pgn = $("textarea").value.trim(); if (pgn) start({ kind: "analysis", pgn }); else toast("Cole o PGN primeiro."); };
   $("#fen").onsubmit = e => { e.preventDefault(); const fen = $("[name=fen]").value.trim(); if (fen) start({ kind: "analysis", fen }); else toast("Cole o FEN primeiro."); };
 }
 
-const KINDS = { play: "Partidas", friend: "Com amigos", puzzles: "Problemas", opening: "Aberturas", endgame: "Finais", analysis: "Análises" };
+const KINDS = { play: "Partidas", friend: "Com amigos", import: "Importadas", puzzles: "Problemas", opening: "Aberturas", endgame: "Finais", analysis: "Análises" };
 async function historyPage(filter = "") {
   const all = await api("/sessions"), list = all.filter(s => !filter || s.kind === filter);
   put(main, h`<div class="page"><header><h1>Histórico</h1></header>
@@ -795,7 +827,8 @@ class Screen {
         ${r.threat ? h`<p style="margin-top:8px">${r.threat}</p>` : ""}${r.plan ? h`<p style="margin-top:8px">${r.plan}</p><p class="muted small">Sequência: ${r.line.join(" ")}</p>` : ""}`);
     }
     if (s.kind === "opening") {
-      if (s.status === "finished") return this.speech(s.errors ? `Linha concluída com ${s.errors} ${s.errors > 1 ? "deslizes" : "deslize"}` : "Linha concluída sem erros", s.idea);
+      if (s.status === "finished") return this.speech(s.errors ? `Linha concluída com ${s.errors} ${s.errors > 1 ? "deslizes" : "deslize"}` : "Linha concluída sem erros", s.idea, h`
+        ${s.missed?.length ? h`<p style="margin-top:8px">Você errou em: ${s.missed.join(", ")}.</p>` : ""}<p class="muted small" style="margin-top:6px">${s.guided ? "Pratique de memória para fixar." : `Volta para revisão ${inDays(s.due)}.`}</p>`);
       return this.speech(null, s.idea, s.guided ? "" : h`<p class="muted small">Jogue a linha de memória.</p>`);
     }
     if (!s.coach && !s.summary) return "";
@@ -804,7 +837,7 @@ class Screen {
     if (this.atEnd && s.status === "active" && s.color && m && m.color !== s.color) ply--;
     const mv = ply ? s.moves[ply - 1] : null;
     if (!mv) return s.kind === "endgame" ? this.speech(s.goal === "win" ? "Objetivo: vencer" : "Objetivo: empatar", s.idea) :
-      s.kind === "analysis" ? "" : this.speech(null, "Boa partida. Comento cada lance seu e, se quiser, dou dicas ou deixo você voltar.");
+      s.kind === "analysis" ? "" : s.kind === "import" ? (s.summary ? "" : this.speech(null, "Clique em Revisar partida. Mostro onde ela virou, e seus erros viram problemas.")) : this.speech(null, "Boa partida. Comento cada lance seu e, se quiser, dou dicas ou deixo você voltar.");
     if (!mv.feedback) return this.coaching || this.busy ? this.speech(null, "Avaliando o lance...") : "";
     const f = mv.feedback, bad = BAD.includes(f.code), mine = !s.color || mv.color === s.color;
     // Textos falam com quem jogou; no lance do adversário mostramos só a classificação e a alternativa.
@@ -909,6 +942,7 @@ class Screen {
       rematch: () => this.run(async () => { const n = await api(`/friend/${s.id}/rematch`, {}); location.hash = "#/s/" + n.id; }),
       train: () => start({ kind: "puzzles", source: "mine", count: 10, game: s.id }),
       again: () => start(s.kind === "play" ? { kind: "play", bot: s.bot, color: other(s.color), coach: s.coach, versus: !!s.versus, time: s.time || "none", chess960: !!s.chess960 } : { kind: s.kind, ref: s.ref }),
+      nextLine: () => start({ kind: "opening", ref: s.due_next }),
       practice: () => start({ kind: "opening", ref: s.ref, guided: false }),
       rush: () => start({ kind: "puzzles", rush: s.rush.limit }), missed: () => start({ kind: "puzzles", source: "missed", game: s.id }),
       more: () => start({ kind: "puzzles", count: s.total, theme: s.theme, level: s.level ?? +(s.title.match(/\d/) || [2])[0] }),
@@ -944,9 +978,9 @@ class Screen {
     let foot;
     if (!active) {
       foot = s.kind === "opening"
-        ? h`<div class="row fill">${s.guided ? h`<button class="primary" data-a="practice">Praticar de memória</button>` : h`<button data-a="again">Repetir</button>`}<button class="${s.guided ? "" : "primary"}" data-a="branch">Continuar jogando</button></div>`
+        ? h`<div class="row fill">${s.guided ? h`<button class="primary" data-a="practice">Praticar de memória</button>` : h`<button data-a="again">Repetir</button>`}${!s.guided && s.due_next ? h`<button class="primary" data-a="nextLine">Próxima revisão</button>` : ""}<button class="${s.guided || s.due_next ? "" : "primary"}" data-a="branch">Continuar jogando</button></div>`
         : h`${!s.summary && n ? h`<button class="primary big" data-a="review" ${this.busy ? "disabled" : ""}>Revisar partida</button>` : ""}
-          <div class="row fill">${s.summary ? h`<button class="primary" data-a="mistake">Próximo erro</button>` : ""}${mistakes && ["play", "friend"].includes(s.kind) ? h`<button data-a="train">Treinar erros</button>` : ""}${friend ? (this.room?.guest ? h`<button data-a="rematch">Revanche</button>` : "") : h`<button data-a="again">${s.kind === "play" ? "Revanche" : "Tentar de novo"}</button>`}</div>
+          <div class="row fill">${s.summary ? h`<button class="primary" data-a="mistake">Próximo erro</button>` : ""}${mistakes && ["play", "friend", "import"].includes(s.kind) ? h`<button data-a="train">Treinar erros</button>` : ""}${friend ? (this.room?.guest ? h`<button data-a="rematch">Revanche</button>` : "") : s.kind === "import" ? h`<a class="btn" href="${s.url}" target="_blank" rel="noopener">Ver no site</a>` : h`<button data-a="again">${s.kind === "play" ? "Revanche" : "Tentar de novo"}</button>`}</div>
           <div class="row fill"><button data-a="flag">⚑ Checkpoint</button><button data-a="branch">Jogar daqui</button><button data-a="explain">Explicar</button></div>`;
     } else if (sealed) {
       foot = h`${this.atEnd ? "" : h`<button class="primary" data-a="last">Voltar à posição atual</button>`}

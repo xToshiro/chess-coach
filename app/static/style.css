@@ -388,3 +388,6 @@ body.guest { grid-template-columns: minmax(0, 1fr); }
   .bars > span:not(.track) { grid-column: 1 / -1; margin-top: 8px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+.session.online { grid-template-columns: minmax(0, 1fr) auto auto; background: var(--bg); }
+#online .row input { flex: 1; min-width: 170px; max-width: 340px; }
+#online .row select { width: auto; }

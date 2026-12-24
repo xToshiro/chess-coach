@@ -57,8 +57,8 @@ def build(
     opening_name: Any,
 ) -> Dict[str, Any]:
     sessions = sorted(sessions, key=lambda s: s["created_at"])
-    finished = [s for s in sessions if s["kind"] == "play" and s["status"] == "finished"]
-    games = [s for s in finished if not s.get("parent")]
+    finished = [s for s in sessions if s["kind"] in ("play", "import") and s["status"] == "finished"]
+    games = [s for s in finished if s["kind"] == "play" and not s.get("parent")]
     bots = {b["id"]: b["name"] for b in BOTS}
 
     trend, phases, motifs = [], defaultdict(list), defaultdict(int)
@@ -76,7 +76,7 @@ def build(
                     "date": s["finished_at"][:10],
                     "accuracy": _mean([m["accuracy"] for m in moves]),
                     "mistakes": sum(m["code"] in ("mistake", "blunder") for m in moves),
-                    "bot": bots[s["bot"]],
+                    "bot": bots[s["bot"]] if s["kind"] == "play" else s["names"]["guest"],
                     "result": _result(s),
                 }
             )
@@ -92,8 +92,11 @@ def build(
 
     records = defaultdict(lambda: {"win": 0, "draw": 0, "loss": 0})
     openings = defaultdict(lambda: {"win": 0, "draw": 0, "loss": 0})
-    for s in games:
-        records[s["bot"]][_result(s)] += 1
+    for s in finished:
+        if s.get("parent"):
+            continue
+        if s["kind"] == "play":
+            records[s["bot"]][_result(s)] += 1
         name = opening_name(s)
         if name:
             openings[(name.split(":")[0], s["color"])][_result(s)] += 1
@@ -176,7 +179,7 @@ def _journal(sessions: List[Dict[str, Any]], training: Dict[str, Any]) -> List[D
         for r in s.get("results", []):
             days[r["at"][:10]]["tried"] += 1
             days[r["at"][:10]]["solved"] += r["ok"]
-        if s["status"] != "finished" or s["kind"] == "puzzles":
+        if s["status"] != "finished" or s["kind"] in ("puzzles", "import"):
             continue
         day = days[s["finished_at"][:10]]
         if s["kind"] == "play":
