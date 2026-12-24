@@ -47,6 +47,9 @@ class ContentTest(unittest.TestCase):
                 board.push_san(san)
             self.assertIsNotNone(srv.eco_db.lookup_history([m.uci() for m in board.move_stack]), o["id"])
 
+    def test_opening_ids_are_unique(self):
+        self.assertEqual(len(srv.OPENING_BY_ID), len(content.OPENINGS))
+
     def test_endgames_have_the_stated_result(self):
         for e in content.ENDGAMES:
             board = chess.Board(e["fen"])

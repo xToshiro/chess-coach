@@ -39,11 +39,21 @@ PACK: Dict[str, Dict[str, Any]] = {
 TIME_BY_ID = {t["id"]: t for t in TIMES}
 BOT_BY_ID = {b["id"]: b for b in BOTS}
 OPENING_BY_ID = {o["id"]: o for o in OPENINGS}
+
+
+def opening_family(line: List[str]) -> str:
+    """Grupo da abertura na tela, pelos primeiros lances."""
+    if line[0] == "e4":
+        return {"e5": "e4-e5", "c5": "siciliana"}.get(line[1], "e4-outras")
+    return "d4" if line[0] == "d4" else "flanco"
+
+
 for _o in OPENINGS:  # posição final da linha, para a miniatura
     _b = chess.Board()
     for _san in _o["line"].split():
         _b.push_san(_san)
     _o["fen"] = _b.fen()
+    _o["family"] = opening_family(_o["line"].split())
 ENDGAME_BY_ID = {e["id"]: e for e in ENDGAMES}
 
 DAILY_PUZZLES = 5

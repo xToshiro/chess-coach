@@ -68,7 +68,7 @@ When the game ends, press **Revisar partida** (Review game). You get your accura
 
 ### 5. Learn openings and endgames
 
-In **Aberturas** (Openings), *Aprender* (Learn) shows each move and *Praticar* (Practise) asks you to remember it. **Finais** (Endgames) has eight essential endings to play against the engine.
+**Aberturas** (Openings) has 69 lines for White and Black, grouped by family, with search and filters by colour and level. *Aprender* (Learn) shows each move and *Praticar* (Practise) asks you to remember it. **Finais** (Endgames) has eight essential endings to play against the engine.
 
 ![Openings](docs/images/openings.png)
 

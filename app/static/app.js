@@ -184,14 +184,35 @@ async function puzzlesPage() {
 }
 
 const LEVEL_NAMES = ["", "Iniciante", "Casual", "Intermediário", "Avançado"];
+const FAMILIES = { "e4-e5": "1.e4 e5", siciliana: "Siciliana", "e4-outras": "Outras defesas contra 1.e4", d4: "1.d4", flanco: "Aberturas de flanco" };
+const plain = t => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 async function openingsPage() {
   const d = await api("/home");
-  const group = (color, title) => h`<section><h2>${title}</h2><div class="cards">${d.openings.filter(o => o.color === color).map(o => h`<article class="card"><div data-line="${o.id}"></div>
+  const card = o => h`<article class="card" data-card="${o.id}"><div data-line="${o.id}"></div>
     <div><h3>${o.name}</h3><p class="small muted">${LEVEL_NAMES[o.level]}${o.mastered ? ". Dominada" : o.drills ? `. Praticada ${o.drills}x` : ""}</p><p class="small">${o.idea}</p>
-    <div class="row"><button class="${o.drills ? "" : "primary"}" data-o="${o.id}" data-g="1">Aprender</button><button class="${o.drills ? "primary" : ""}" data-o="${o.id}">Praticar</button></div></div></article>`)}</div></section>`;
-  put(main, h`<div class="page"><header><h1>Aberturas</h1><p class="muted">Aprender mostra cada lance. Praticar pede que você se lembre.</p></header>${group("white", "De brancas")}${group("black", "De pretas")}</div>`);
+    <div class="row"><button class="${o.drills ? "" : "primary"}" data-o="${o.id}" data-g="1">Aprender</button><button class="${o.drills ? "primary" : ""}" data-o="${o.id}">Praticar</button></div></div></article>`;
+  const group = (color, title) => h`<section data-group><h2>${title}</h2>${Object.entries(FAMILIES).map(([f, name]) => {
+    const list = d.openings.filter(o => o.color === color && o.family === f).sort((a, b) => a.level - b.level);
+    return list.length ? h`<section data-group><h3 class="muted">${name}</h3><div class="cards">${list.map(card)}</div></section>` : "";
+  })}</section>`;
+  put(main, h`<div class="page"><header><h1>Aberturas</h1><p class="muted">Aprender mostra cada lance. Praticar pede que você se lembre.</p></header>
+    <div class="filters"><input type="text" id="find" aria-label="Buscar abertura" placeholder="Buscar pelo nome">
+      <select id="side" aria-label="Cor"><option value="">Brancas e pretas</option><option value="white">De brancas</option><option value="black">De pretas</option></select>
+      <select id="level" aria-label="Nível"><option value="">Todos os níveis</option>${LEVEL_NAMES.slice(1).map((n, i) => h`<option value="${i + 1}">${n}</option>`)}</select></div>
+    ${group("white", "De brancas")}${group("black", "De pretas")}<p class="empty" id="none" hidden>Nenhuma abertura encontrada.</p></div>`);
   for (const o of d.openings) put($(`[data-line="${o.id}"]`), mini(o.fen, o.color));
   main.querySelectorAll("[data-o]").forEach(b => b.onclick = () => start({ kind: "opening", ref: b.dataset.o, guided: !!b.dataset.g }));
+  const filter = () => {
+    const text = plain($("#find").value.trim()), side = $("#side").value, level = +$("#level").value;
+    let shown = 0;
+    for (const o of d.openings) {
+      const ok = plain(o.name).includes(text) && (!side || o.color === side) && (!level || o.level === level);
+      $(`[data-card="${o.id}"]`).hidden = !ok; shown += ok;
+    }
+    main.querySelectorAll("[data-group]").forEach(g => { g.hidden = !g.querySelector("[data-card]:not([hidden])"); });
+    $("#none").hidden = shown > 0;
+  };
+  $("#find").oninput = $("#side").onchange = $("#level").onchange = filter;
 }
 
 async function endgamesPage() {

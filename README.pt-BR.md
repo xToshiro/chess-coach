@@ -66,7 +66,7 @@ No fim, clique em **Revisar partida**. Você vê sua precisão, o gráfico da pa
 
 ### 5. Aprenda aberturas e finais
 
-Em **Aberturas**, *Aprender* mostra cada lance e *Praticar* pede que você se lembre. **Finais** traz oito finais essenciais para jogar contra o motor.
+**Aberturas** traz 69 linhas para brancas e pretas, agrupadas por família, com busca e filtros por cor e nível. *Aprender* mostra cada lance e *Praticar* pede que você se lembre. **Finais** traz oito finais essenciais para jogar contra o motor.
 
 ![Aberturas](docs/images/openings.png)
 
