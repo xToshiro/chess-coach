@@ -22,12 +22,13 @@ from fastapi.staticfiles import StaticFiles
 from starlette.requests import cookie_parser
 from pydantic import BaseModel, Field
 
-from app import coach, lan, progress, rating, store
+from app import coach, explorer, lan, progress, rating, rivals, store
 from app.books import OpeningDatabase, PolyglotManager
 from app import online
 from app.content import AIMS, BOTS, ENDGAMES, OPENINGS, PROFILES, TIMES
 from app.engine import EngineManager, EngineMissing, find_stockfish
 from app.installer import EngineSetup
+from app.lessons import LESSONS, LESSON_BY_ID
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 PUZZLES_PATH = Path(__file__).resolve().parent / "data" / "puzzles.json"
@@ -57,7 +58,7 @@ for _o in OPENINGS:  # posição final da linha, para a miniatura
     _b = chess.Board()
     for _san in _o["line"].split():
         _b.push_san(_san)
-    _o["fen"] = _b.fen()
+    _o["fen"], _o["moves"] = _b.fen(), [m.uci() for m in _b.move_stack]
     _o["family"] = opening_family(_o["line"].split())
 ENDGAME_BY_ID = {e["id"]: e for e in ENDGAMES}
 
@@ -74,6 +75,7 @@ async def lifespan(_: FastAPI):
     yield
     close_room()
     engine_mgr.close()
+    rivals.close()
 
 
 class UserContext:
@@ -96,7 +98,7 @@ def user_from_cookie(headers: Dict[bytes, bytes]) -> Optional[str]:
     return store.pick_user(cookie_parser(headers.get(b"cookie", b"").decode("latin-1")).get(USER_COOKIE))
 
 
-app = FastAPI(title="Chess Coach", version="2.5.0", lifespan=lifespan)
+app = FastAPI(title="Chess Coach", version="2.6.0", lifespan=lifespan)
 app.add_middleware(UserContext, pick=user_from_cookie)
 # Só aceita acesso desta máquina, mesmo se outro site tentar apontar para cá.
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
@@ -779,7 +781,9 @@ def suggested_bot(sessions: List[Dict[str, Any]], profile: Dict[str, Any]) -> in
             break
         streak.append(s["outcome"]["winner"])
     colors = [s["color"] for s in games]
-    order = [b["id"] for b in BOTS]
+    order = [b["id"] for b in BOTS if "engine" not in b]
+    if bot not in order:  # os outros motores são escolha do usuário; a escada termina no Stockfish
+        return bot if rivals.installed(BOT_BY_ID[bot]) and not all(w and w != c for w, c in zip(streak[:3], colors)) else order[-1]
     if len(streak) >= 2 and all(w == c for w, c in zip(streak[:2], colors)):
         return order[min(len(order) - 1, order.index(bot) + 1)]
     if len(streak) >= 3 and all(w and w != c for w, c in zip(streak[:3], colors)):
@@ -822,7 +826,8 @@ def api_home() -> Dict[str, Any]:
             (brief(s) for s in sessions if s["status"] == "active" and s["kind"] != "analysis" and not s.get("rush")), None
         ),
         "suggest": {"bot": suggested_bot(sessions, profile), "opening": next_opening["id"], "puzzle_level": level},
-        "bots": BOTS,
+        "bots": [{**b, "missing": not rivals.installed(b)} for b in BOTS if "engine" not in b or b["engine"] in rivals.setups],
+        "lessons": {"done": len(set(training.get("lessons", {})) & set(LESSON_BY_ID)), "total": len(LESSONS)},
         "times": TIMES,
         "ratings": rating.table(training["ratings"]),
         "openings": [
@@ -880,6 +885,96 @@ def api_engine() -> Dict[str, Any]:
 def api_engine_retry() -> Dict[str, Any]:
     engine_setup.start()
     return engine_setup.view()
+
+
+def need_rival(bot: Dict[str, Any]) -> EngineManager:
+    """O motor que joga por este adversário."""
+    if "engine" not in bot:
+        return engine_mgr
+    if not rivals.installed(bot):
+        raise bad("Este motor não está instalado. Baixe-o na página Jogar.", 409)
+    return rivals.setups[bot["engine"]].engine
+
+
+@app.get("/api/rivals")
+def api_rivals() -> Dict[str, Any]:
+    return {k: {**s.view(), **{f: rivals.RIVALS[k][f] for f in ("license", "home")}} for k, s in rivals.setups.items()}
+
+
+@app.post("/api/rivals/{key}")
+def api_rival_download(key: str) -> Dict[str, Any]:
+    rivals.setups[key].start()
+    return api_rivals()
+
+
+@app.get("/api/explorer")
+def api_explorer(play: str = "") -> Dict[str, Any]:
+    """Posição depois dos lances e o que os mestres jogaram nela."""
+    moves = [m for m in play.split(",") if m][:60]
+    board = chess.Board()
+    line = []
+    for uci in moves:
+        try:
+            line.append(board.san(board.parse_uci(uci)))
+            board.push_uci(uci)
+        except ValueError:
+            raise bad("Lance ilegal na sequência.")
+    out = {"moves": moves, "san": line, "position": position(board), "opening": eco_db.lookup_history(moves),
+           "book": polyglot_mgr.lookup(board), "masters": None, "error": ""}
+    try:
+        out["masters"] = explorer.masters(board)
+    except online.OnlineError as exc:
+        out["error"] = str(exc)
+    return out
+
+
+@app.get("/api/lessons")
+def api_lessons() -> List[Dict[str, Any]]:
+    done = store.load_training().get("lessons", {})
+    return [{**{k: v for k, v in x.items() if k != "steps"}, "steps": len(x["steps"]), "done": x["id"] in done,
+             "fen": next(s["fen"] for s in x["steps"][::-1] if "fen" in s)} for x in LESSONS]
+
+
+@app.get("/api/lessons/{lid}")
+def api_lesson(lid: str) -> Dict[str, Any]:
+    """Os passos com as posições prontas para o tabuleiro."""
+    lesson = LESSON_BY_ID[lid]
+    board, steps = chess.Board(), []
+    for s in lesson["steps"]:
+        if "fen" in s:
+            board = chess.Board(s["fen"])
+        step = {k: s[k] for k in ("text", "arrows", "find", "hint", "done", "reply") if k in s}
+        step["position"] = position(board)
+        if "find" in s:
+            step["after"] = {}
+            for uci in s["find"]:
+                played = board.copy()
+                san = [played.san(chess.Move.from_uci(uci))]
+                played.push_uci(uci)
+                after = {"san": san[0], "position": position(played)}
+                if "reply" in s:
+                    after["reply_san"] = played.san(chess.Move.from_uci(s["reply"]))
+                    played.push_uci(s["reply"])
+                    after["replied"] = position(played)
+                step["after"][uci] = after
+                if uci == s["find"][0]:
+                    following = played
+            board = following
+        steps.append(step)
+    order = [x["id"] for x in LESSONS]
+    later = order[order.index(lid) + 1:]
+    return {**lesson, "steps": steps, "next": later[0] if later else None}
+
+
+@app.post("/api/lessons/{lid}")
+def api_lesson_done(lid: str) -> Dict[str, Any]:
+    if lid not in LESSON_BY_ID:
+        raise bad("Não encontrado.", 404)
+    with store.LOCK:
+        training = store.load_training()
+        training.setdefault("lessons", {}).setdefault(lid, store.now())
+        store.save_training(training)
+    return {"ok": True}
 
 
 def books_view() -> Dict[str, Any]:
@@ -960,7 +1055,7 @@ def api_create(req: CreateRequest) -> Dict[str, Any]:
     if req.color not in ("white", "black", "random"):
         raise bad("Cor inválida.")
     if req.kind in ("play", "endgame"):
-        find_stockfish()  # sem o motor não há adversário
+        find_stockfish()  # o treinador precisa dele, mesmo contra outro motor
     color = random.choice(["white", "black"]) if req.color == "random" else req.color
     s: Dict[str, Any] = {
         "id": store.new_id(),
@@ -976,6 +1071,7 @@ def api_create(req: CreateRequest) -> Dict[str, Any]:
         bot = BOT_BY_ID.get(req.bot)
         if not bot:
             raise bad("Adversário desconhecido.")
+        need_rival(bot)
         s.update(title=f"Partida contra {bot['name']}", bot=req.bot, versus=req.versus)
         s["coach"] = req.coach and not req.versus
         setup_game(s, req.time, req.chess960)
@@ -1168,7 +1264,7 @@ def api_reply(sid: str) -> Dict[str, Any]:
         bot = BOT_BY_ID[s["bot"]]
         book_until = 0 if s["kind"] == "endgame" else (2 if bot["id"] <= 2 else 4 if bot["id"] <= 4 else 8)
         uci = polyglot_mgr.pick(board) if board.fullmove_number <= book_until and not board.chess960 else None
-        uci = uci or engine_mgr.bot_move(board, bot)
+        uci = uci or need_rival(bot).bot_move(board, bot)
     with store.LOCK:
         fresh = store.load_session(sid)
         # O usuário pode ter desfeito ou desistido enquanto o motor pensava.
@@ -1369,6 +1465,7 @@ def api_branch(sid: str, req: BranchRequest) -> Dict[str, Any]:
         s["bot"] = req.bot or src.get("bot") or 3
         if s["bot"] not in BOT_BY_ID:
             raise bad("Adversário desconhecido.")
+        need_rival(BOT_BY_ID[s["bot"]])
     if req.move:
         replay(s, [req.move], board)
         finish_if_over(s, board)

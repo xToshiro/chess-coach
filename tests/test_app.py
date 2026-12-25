@@ -1,4 +1,6 @@
 """Testes da API com o Stockfish real. Uso: python -m unittest -v"""
+import hashlib
+import io
 import json
 import os
 import re
@@ -19,7 +21,7 @@ import chess.polyglot  # noqa: E402
 from fastapi import HTTPException  # noqa: E402
 
 import iniciar  # noqa: E402
-from app import books, coach, content, engine, installer, lan, online, rating, server as srv, store  # noqa: E402
+from app import books, coach, content, engine, explorer, installer, lan, lessons, online, rating, rivals, server as srv, store  # noqa: E402
 from scripts import tactics, texts  # noqa: E402
 from tests import check_colors  # noqa: E402
 
@@ -116,7 +118,7 @@ class ContentTest(unittest.TestCase):
 
 class PlayTest(unittest.TestCase):
     def test_every_bot_replies(self):
-        for bot in content.BOTS:
+        for bot in (b for b in content.BOTS if "engine" not in b):
             s = create(kind="play", color="black", bot=bot["id"])
             s = srv.api_reply(s["id"])
             self.assertEqual(len(s["moves"]), 1)
@@ -523,6 +525,135 @@ class FirstRunTest(unittest.TestCase):
         finally:
             waiting.close()
         self.assertFalse(iniciar.running(port))
+
+
+class LessonTest(unittest.TestCase):
+    def test_moves_are_legal_and_sound(self):
+        for lesson in lessons.LESSONS:
+            steps = srv.api_lesson(lesson["id"])["steps"]
+            for i, s in enumerate(steps):
+                where = (lesson["id"], i)
+                board = chess.Board(s["position"]["fen"])
+                self.assertTrue(board.is_valid(), where)
+                for a in s.get("arrows", []):
+                    self.assertTrue({a[:2], a[2:]} <= set(chess.SQUARE_NAMES), where)
+                if "find" not in s:
+                    continue
+                self.assertTrue(s["hint"] and s["done"], where)
+                # Com mais de uma resposta, o passo seguinte não pode depender da escolhida.
+                if len(s["find"]) > 1:
+                    self.assertIn("fen", lesson["steps"][i + 1], where)
+                best = srv.engine_mgr.analyze(board, depth=16, time_limit=1.0, multipv=1)["score"]["cp_equiv"]
+                for uci in s["find"]:
+                    after = chess.Board(s["after"][uci]["position"]["fen"])
+                    got = srv.engine_mgr.analyze(after, depth=16, time_limit=1.0, multipv=1)["score"]["cp_equiv"]
+                    loss = coach.mover_win(best, board.turn) - coach.mover_win(got, board.turn)
+                    self.assertLess(loss, 6, (*where, uci))  # a ideia ensinada também é um bom lance
+
+    def test_done_is_saved(self):
+        srv.api_lesson_done("posto")
+        self.assertEqual([x["id"] for x in srv.api_lessons() if x["done"]], ["posto"])
+        self.assertEqual(srv.api_home()["lessons"]["done"], 1)
+        with self.assertRaises(HTTPException):
+            srv.api_lesson_done("nada")
+
+
+class ExplorerTest(unittest.TestCase):
+    RAW = {"white": 5, "draws": 3, "black": 2, "moves": [{"uci": "g1f3", "san": "Nf3", "averageRating": 2400, "white": 5, "draws": 3, "black": 1}],
+           "topGames": [{"id": "abc", "winner": None, "year": 2020, "white": {"name": "A", "rating": 2700}, "black": {"name": "B", "rating": 2701}}]}
+
+    def setUp(self):
+        for patch in (mock.patch.object(explorer, "_pack", {}),
+                      mock.patch.object(explorer, "SAVED_PATH", Path(tempfile.mkdtemp()) / "mestres.db")):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def answer(self):
+        return mock.patch.object(online, "_open", return_value=json.dumps(self.RAW).encode())
+
+    def test_position_is_asked_once(self):
+        with self.answer() as get:
+            for _ in range(2):
+                r = srv.api_explorer("e2e4,e7e5")
+            get.assert_called_once()
+            self.assertTrue(get.call_args.args[0].endswith("&play=e2e4,e7e5"))
+        self.assertEqual((r["san"], r["masters"]["total"], r["masters"]["moves"][0]["total"]), (["e4", "e5"], 10, 9))
+        with self.assertRaises(HTTPException):
+            srv.api_explorer("e2e5")
+
+    def test_visited_positions_work_offline(self):
+        with self.answer():
+            srv.api_explorer("e2e4,e7e5")
+        with mock.patch.object(online, "_open", side_effect=OSError()) as get:
+            self.assertEqual(srv.api_explorer("e2e4,e7e5")["masters"]["total"], 10)
+            get.assert_not_called()
+            # Dados antigos valem até haver internet de novo.
+            with mock.patch.object(explorer, "FRESH", -1):
+                self.assertEqual(srv.api_explorer("e2e4,e7e5")["masters"]["total"], 10)
+                get.assert_called_once()
+        explorer.SAVED_PATH.write_bytes(b"estragado" * 99)
+        with self.answer():
+            self.assertEqual(srv.api_explorer("e2e4,e7e5")["masters"]["total"], 10)
+
+    def test_openings_come_ready(self):
+        explorer._pack = None  # o arquivo que vem com o programa
+        with mock.patch.object(online, "_open", side_effect=OSError()):
+            for o in srv.OPENINGS:
+                for n in range(len(o["moves"]) + 1):
+                    self.assertIsNotNone(srv.api_explorer(",".join(o["moves"][:n]))["masters"], (o["id"], n))
+        for epd, data in explorer.pack().items():
+            explorer.expand(chess.Board(epd + " 0 1"), data)
+
+    def test_offline_still_shows_the_position(self):
+        for error in (OSError(), ValueError(), urllib.error.HTTPError("", 429, "", {}, None)):
+            with mock.patch.object(online, "_open", side_effect=error):
+                r = srv.api_explorer("e2e4")
+            self.assertTrue(r["error"] and r["masters"] is None and r["position"]["legal"])
+
+
+class RivalTest(unittest.TestCase):
+    """Os outros motores, com o Stockfish fazendo o papel do arquivo baixado."""
+
+    def setUp(self):
+        self.data = engine.find_stockfish().read_bytes()
+        self.file = ("https://exemplo/motor", hashlib.sha256(self.data).hexdigest(), 1)
+        self.setup = rivals.RivalSetup("berserk", self.file)
+        self.setup.target = Path(tempfile.mkdtemp()) / self.setup.target.name
+        patch = mock.patch.dict(rivals.setups, {"berserk": self.setup}, clear=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.addCleanup(self.setup.engine.close)
+
+    def get(self, data):
+        res = mock.MagicMock(headers={})
+        res.__enter__.return_value = res
+        res.read = io.BytesIO(data).read
+        with mock.patch.object(installer, "open_url", return_value=res):
+            self.setup._run()
+        return srv.api_rivals()["berserk"]
+
+    def test_download_and_play(self):
+        self.assertTrue(next(b for b in srv.api_home()["bots"] if b["id"] == 11)["missing"])
+        self.assertNotIn(12, [b["id"] for b in srv.api_home()["bots"]])  # sem versão para este computador
+        with self.assertRaises(HTTPException):
+            create(kind="play", bot=11, color="black")
+        self.assertTrue(self.get(b"trocado")["error"])
+        self.assertFalse(self.setup.target.exists())
+        self.assertTrue(self.get(self.data)["installed"])
+        s = create(kind="play", bot=11, color="black")
+        self.assertEqual(len(srv.api_reply(s["id"])["moves"]), 1)
+
+    def test_file_that_does_not_run_is_removed(self):
+        with mock.patch.object(self.setup.engine, "works", return_value=False):
+            self.assertEqual(self.get(self.data)["error"], rivals.ERRORS["start"])
+        self.assertFalse(self.setup.target.exists())
+
+    def test_suggestion_never_climbs_to_another_engine(self):
+        def game(bot, won):
+            return {"kind": "play", "status": "finished", "bot": bot, "color": "white", "outcome": {"winner": "white" if won else "black"}}
+        profile = content.PROFILES["casual"]
+        self.assertEqual(srv.suggested_bot([game(8, True)] * 2, profile), 8)
+        self.assertEqual(srv.suggested_bot([game(11, False)], profile), 8)  # não está mais instalado
 
 
 class LanguageTest(unittest.TestCase):

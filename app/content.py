@@ -1,20 +1,25 @@
 """Conteúdo do curso: adversários, aberturas e finais."""
 from __future__ import annotations
 
-# O Elo dos dois limitados pelo Stockfish é a escala do motor, não a de um site.
-# "rating" dos quatro primeiros foi estimado com scripts/measure_bots.py; o do último é simbólico.
+# "rating" é a faixa que o adversário representa e a que vale para o seu rating. De propósito, cada um joga
+# de 100 a 250 pontos acima dela: nos quatro primeiros, medido com scripts/measure_bots.py; nos limitados pelo
+# Stockfish, pelo "elo", que é a escala do motor, não a de um site. Os de força máxima têm rating simbólico.
+# "engine" indica um motor de app/rivals.py, que o usuário baixa se quiser.
 # Em ordem de força. O id fica gravado nas partidas, então não muda.
 BOTS = [
-    {"id": 1, "group": "Iniciantes", "name": "Pepe", "tag": "Primeiros passos", "about": "Deixa muitas peças penduradas.", "depth": 1, "temperature": 260, "rating": 400},
-    {"id": 2, "group": "Iniciantes", "name": "Lia", "tag": "Iniciante", "about": "Conhece as regras, mas erra bastante.", "depth": 2, "temperature": 150, "rating": 800},
-    {"id": 3, "group": "Intermediários", "name": "Téo", "tag": "Casual", "about": "Aproveita peças soltas e ainda se distrai.", "depth": 3, "temperature": 120, "rating": 1050},
-    {"id": 4, "group": "Intermediários", "name": "Nina", "tag": "Intermediário", "about": "Joga com plano e erra em posições difíceis.", "depth": 4, "temperature": 80, "rating": 1300},
-    {"id": 5, "group": "Intermediários", "name": "Raul", "tag": "Jogador de clube", "about": "Stockfish limitado a 1500.", "elo": 1500, "rating": 1500},
-    {"id": 6, "group": "Fortes", "name": "Iara", "tag": "Avançado", "about": "Stockfish limitado a 1900.", "elo": 1900, "rating": 1900},
-    {"id": 7, "group": "Fortes", "name": "Otto", "tag": "Especialista", "about": "Stockfish limitado a 2300.", "elo": 2300, "rating": 2300},
-    {"id": 9, "group": "Elite", "name": "Helga", "tag": "Grande mestre", "about": "Stockfish limitado a 2600.", "elo": 2600, "time": 1.0, "rating": 2600},
-    {"id": 10, "group": "Elite", "name": "Magno", "tag": "Campeão mundial", "about": "Stockfish limitado a 2850, a faixa dos campeões mundiais.", "elo": 2850, "time": 1.0, "rating": 2850},
-    {"id": 8, "group": "Elite", "name": "Stockfish", "tag": "Força máxima", "about": "Sem limite. Bom para testar finais e defesas.", "time": 0.4, "rating": 3200},
+    {"id": 1, "group": "Iniciantes", "name": "Pepe", "tag": "Primeiros passos", "about": "Deixa muitas peças penduradas.", "depth": 1, "temperature": 200, "rating": 400},
+    {"id": 2, "group": "Iniciantes", "name": "Lia", "tag": "Iniciante", "about": "Conhece as regras, mas erra bastante.", "depth": 2, "temperature": 120, "rating": 800},
+    {"id": 3, "group": "Intermediários", "name": "Téo", "tag": "Casual", "about": "Aproveita peças soltas e ainda se distrai.", "depth": 3, "temperature": 105, "rating": 1050},
+    {"id": 4, "group": "Intermediários", "name": "Nina", "tag": "Intermediário", "about": "Joga com plano e erra em posições difíceis.", "depth": 4, "temperature": 65, "rating": 1300},
+    {"id": 5, "group": "Intermediários", "name": "Raul", "tag": "Jogador de clube", "about": "Pune erros simples e joga aberturas conhecidas.", "elo": 1650, "rating": 1500},
+    {"id": 6, "group": "Fortes", "name": "Iara", "tag": "Avançado", "about": "Vê táticas curtas e quase não solta peças.", "elo": 2150, "rating": 1900},
+    {"id": 7, "group": "Fortes", "name": "Otto", "tag": "Especialista", "about": "Explora fraquezas e erra pouco.", "elo": 2450, "rating": 2300},
+    {"id": 9, "group": "Elite", "name": "Helga", "tag": "Grande mestre", "about": "Exige precisão da abertura ao final.", "elo": 2750, "time": 1.0, "rating": 2600},
+    {"id": 10, "group": "Elite", "name": "Magno", "tag": "Campeão mundial", "about": "Na faixa dos campeões mundiais.", "elo": 3000, "time": 1.0, "rating": 2850},
+    {"id": 8, "group": "Elite", "name": "Stockfish", "tag": "Força máxima", "about": "Sem limite. Bom para testar finais e defesas.", "time": 1.5, "max": True, "rating": 3200},
+    {"id": 11, "group": "Outros motores", "name": "Berserk", "tag": "Força máxima", "about": "Motor livre escrito em C, entre os mais fortes do mundo.", "engine": "berserk", "time": 1.5, "max": True, "rating": 3200},
+    {"id": 12, "group": "Outros motores", "name": "PlentyChess", "tag": "Força máxima", "about": "Motor livre com rede neural, no topo dos torneios de computador.", "engine": "plentychess", "time": 1.5, "max": True, "rating": 3200},
+    {"id": 13, "group": "Outros motores", "name": "Reckless", "tag": "Força máxima", "about": "Motor livre escrito em Rust, no topo dos torneios de computador.", "engine": "reckless", "time": 1.5, "max": True, "rating": 3200},
 ]
 
 # Ritmos de jogo: minutos por jogador e segundos ganhos a cada lance.

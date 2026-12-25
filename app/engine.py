@@ -8,7 +8,7 @@ import shutil
 import threading
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import chess
 import chess.engine
@@ -58,7 +58,8 @@ def score_info(score: chess.engine.PovScore) -> Dict[str, Any]:
 class EngineManager:
     CACHE_SIZE = 4000
 
-    def __init__(self) -> None:
+    def __init__(self, find: Optional[Callable[[], Path]] = None) -> None:
+        self.find = find or find_stockfish
         self.lock = threading.Lock()
         self.engine: Optional[chess.engine.SimpleEngine] = None
         self.engine_name = "Stockfish"
@@ -67,13 +68,14 @@ class EngineManager:
 
     def _running(self) -> chess.engine.SimpleEngine:
         if self.engine is None:
-            path = find_stockfish()
+            path = self.find()
             try:
                 self.engine = chess.engine.SimpleEngine.popen_uci(str(path))
             except OSError as exc:
                 raise EngineMissing(str(exc)) from exc
             self.engine_name = self.engine.id.get("name", "Stockfish")
-            self.engine.configure({"Threads": self.threads, "Hash": 256})
+            wanted = {"Threads": self.threads, "Hash": 256}
+            self.engine.configure({k: v for k, v in wanted.items() if k in self.engine.options})
         return self.engine
 
     def works(self) -> bool:

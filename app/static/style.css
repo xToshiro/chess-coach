@@ -402,3 +402,17 @@ body.guest { grid-template-columns: minmax(0, 1fr); }
 .session.online { grid-template-columns: minmax(0, 1fr) auto auto; background: var(--bg); }
 #online .row input { flex: 1; min-width: 170px; max-width: 340px; }
 #online .row select { width: auto; }
+
+/* Explorador, lições e outros motores */
+.wdb { display: flex; height: 20px; border-radius: 4px; overflow: hidden; outline: 1px solid var(--line); font-size: 11px; font-weight: 700; line-height: 20px; }
+.wdb i { font-style: normal; text-align: center; min-width: 0; overflow: hidden; }
+.wdb .white { background: #f4f4f9; color: #23212e; } .wdb .draws { background: #8d8b99; color: #17151f; } .wdb .black { background: #23212e; color: #fff; }
+.exp { gap: 4px; }
+.exp button { display: grid; grid-template-columns: 58px 72px 1fr; gap: 8px; text-align: left; background: none; padding: 4px 8px; min-height: 34px; }
+.exp button:hover { background: var(--hover); }
+.exp .num { text-align: right; }
+.games { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+[aria-busy=true] { opacity: .6; }
+.lesson p { font-size: 17px; line-height: 1.5; }
+.choice.rival, .choice.rival:hover { cursor: default; background: var(--panel); }
+.choice.rival .row { margin-top: 6px; }

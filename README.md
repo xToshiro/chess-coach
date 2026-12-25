@@ -55,7 +55,7 @@ Open **Play**, then choose a mode, an opponent, your color and a time control.
 - **Coach**: comments on your moves, two-step hints and takebacks. Unrated.
 - **Versus**: no help until the end. Rated.
 
-There are ten opponents, from 400 rating to full-strength Stockfish.
+There are ten opponents, from 400 rating to full-strength Stockfish. On the same page you can download other free full-strength engines (Berserk, PlentyChess and Reckless), each from its author's official page.
 
 ![Choosing a mode and an opponent](docs/images/en/play.png)
 
@@ -89,6 +89,10 @@ Pick what to train: checkmates, winning material, **sacrifices**, **long calcula
 ### 5. Learn openings and endgames
 
 **Openings** has 69 lines for White and Black, grouped by family, with search and filters by color and level. *Learn* shows each move and *Practice* asks you to remember it. Lines come back for review: the next day if you slip, and further and further apart as you get them right.
+
+**Master explorer**, inside Openings, shows what masters played in each position and how it went, with sample games. The data comes from Lichess. The main openings are included and the positions you visit are saved, so they work offline. The others are fetched from Lichess, which receives only the moves on the board.
+
+**Lessons** has ten short classes on pawn structures, rooks, bishops, attacking the castled king and endgames, with moves for you to find.
 
 **Endgames** has 21 endings to play against the engine: basic checkmates, king and pawns, rooks, queen and bishops.
 
@@ -132,7 +136,7 @@ Everything is stored in files on your computer, with no database to install. The
 
 ## About ratings and accuracy
 
-Accuracy and move labels are this program's own estimates, based on Stockfish's evaluation. Ratings use the Glicko system, one per game type, and are not equivalent to FIDE or website ratings. Opponents from 1500 up use Stockfish's limited Elo; the weaker ones were measured in short matches against it, with a margin of about 100 to 200 points (`scripts/measure_bots.py`).
+Accuracy and move labels are this program's own estimates, based on Stockfish's evaluation. Ratings use the Glicko system, one per game type, and are not equivalent to FIDE or website ratings. Each opponent's rating is the range it represents. On purpose, they play about 100 to 250 points above it (`scripts/measure_bots.py`), so your rating here tends to be lower than it would be elsewhere.
 
 ## Opening books (optional)
 
@@ -170,6 +174,9 @@ python app/coach_cli.py fen "<FEN>"     # analyses a position
 | `app/online.py` | public games from chess.com and Lichess |
 | `app/rating.py` | ratings per game type |
 | `app/engine.py` | Stockfish and opponents |
+| `app/rivals.py` | other engines, downloaded on request |
+| `app/explorer.py` | master games from Lichess (the included ones are built with `scripts/build_masters.py`) |
+| `app/lessons.py` | guided lessons |
 | `app/installer.py` | Stockfish download |
 | `app/content.py` | opponents, openings and endgames |
 | `app/static/` | interface, no build step |
@@ -185,6 +192,7 @@ The texts are written in Portuguese in the code, and each file in `app/static/la
 ## Credits
 
 - [Stockfish](https://stockfishchess.org/) (GPL-3.0), downloaded from the official project
+- Optional: [Berserk](https://github.com/jhonnold/berserk) and [PlentyChess](https://github.com/Yoshie2000/PlentyChess) (GPL-3.0), [Reckless](https://github.com/codedeliveryservice/Reckless) (AGPL-3.0), downloaded from each project
 - [python-chess](https://github.com/niklasf/python-chess) (GPL-3.0) and the Colin M.L. Burnett pieces included in it
 - [chess-openings](https://github.com/lichess-org/chess-openings) by Lichess (CC0)
 

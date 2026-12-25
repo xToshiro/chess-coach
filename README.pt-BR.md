@@ -55,7 +55,7 @@ Abra **Jogar** e escolha o modo, o adversário, a cor e o ritmo.
 - **Treinador:** comentários sobre seus lances, dicas em dois passos e voltar jogadas. Não vale rating.
 - **Versus:** sem ajuda até o fim. Vale rating.
 
-São dez adversários, de 400 de rating até o Stockfish com força máxima.
+São dez adversários, de 400 de rating até o Stockfish com força máxima. Na mesma página dá para baixar outros motores livres de força máxima (Berserk, PlentyChess e Reckless), cada um da página oficial do autor.
 
 ![Escolha do modo e do adversário](docs/images/play.png)
 
@@ -89,6 +89,10 @@ Escolha o tipo que quer treinar: xeque-mate, ganhar material, **sacrifício**, *
 ### 5. Aprenda aberturas e finais
 
 **Aberturas** traz 69 linhas para brancas e pretas, agrupadas por família, com busca e filtros por cor e nível. *Aprender* mostra cada lance e *Praticar* pede que você se lembre. As linhas voltam para revisão: no dia seguinte se você errar, e cada vez mais espaçadas quando acerta.
+
+**Explorador de mestres**, dentro de Aberturas, mostra o que os mestres jogaram em cada posição e com que resultado, com partidas de exemplo. Os dados são do Lichess. As principais aberturas já vêm com o programa e as posições visitadas ficam guardadas, então funcionam sem internet. As outras são buscadas no Lichess, que recebe só os lances do tabuleiro.
+
+**Lições** traz dez aulas curtas sobre estruturas de peões, torres, bispos, ataque ao roque e finais, com lances para você encontrar.
 
 **Finais** traz 21 posições para jogar contra o motor: mates básicos, rei e peões, torres, dama e bispos.
 
@@ -132,7 +136,7 @@ Tudo fica em arquivos no seu computador, sem banco de dados para instalar. A ver
 
 ## Sobre rating e precisão
 
-A precisão e a classificação dos lances são estimativas próprias, baseadas na avaliação do Stockfish. Elas não equivalem às notas de outros sites. O rating usa o sistema Glicko, um por modalidade, é uma estimativa deste programa e não equivale ao de sites ou da FIDE. Os adversários de 1500 em diante usam o Elo limitado do Stockfish; os mais fracos foram medidos em partidas curtas contra ele, com margem de cerca de 100 a 200 pontos (`scripts/measure_bots.py`).
+A precisão e a classificação dos lances são estimativas próprias, baseadas na avaliação do Stockfish. Elas não equivalem às notas de outros sites. O rating usa o sistema Glicko, um por modalidade, é uma estimativa deste programa e não equivale ao de sites ou da FIDE. O rating de cada adversário é a faixa que ele representa. De propósito, eles jogam cerca de 100 a 250 pontos acima dela (`scripts/measure_bots.py`), então o seu rating aqui tende a ficar abaixo do que você teria em outro lugar.
 
 ## Livros de abertura (opcional)
 
@@ -170,6 +174,9 @@ python app/coach_cli.py fen "<FEN>"     # analisa uma posição
 | `app/online.py` | partidas públicas do chess.com e do Lichess |
 | `app/rating.py` | rating por modalidade |
 | `app/engine.py` | Stockfish e adversários |
+| `app/rivals.py` | outros motores, baixados a pedido |
+| `app/explorer.py` | partidas de mestres do Lichess (as que vêm prontas são feitas com `scripts/build_masters.py`) |
+| `app/lessons.py` | lições guiadas |
 | `app/installer.py` | download do Stockfish |
 | `app/content.py` | adversários, aberturas e finais |
 | `app/static/` | interface, sem etapa de build |
@@ -185,6 +192,7 @@ Os textos são escritos em português no código, e cada arquivo de `app/static/
 ## Créditos
 
 - [Stockfish](https://stockfishchess.org/) (GPL-3.0), baixado do projeto oficial
+- Opcionais: [Berserk](https://github.com/jhonnold/berserk) e [PlentyChess](https://github.com/Yoshie2000/PlentyChess) (GPL-3.0), [Reckless](https://github.com/codedeliveryservice/Reckless) (AGPL-3.0), baixados de cada projeto
 - [python-chess](https://github.com/niklasf/python-chess) (GPL-3.0) e as peças de Colin M.L. Burnett incluídas nele
 - [chess-openings](https://github.com/lichess-org/chess-openings) do Lichess (CC0)
 

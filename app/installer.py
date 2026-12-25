@@ -11,7 +11,7 @@ import threading
 import urllib.error
 import urllib.request
 import zipfile
-from typing import Any, Dict
+from typing import Any, Dict, Tuple
 
 from app.engine import EngineManager
 from app.paths import ENGINE_DIR, FROZEN
@@ -83,13 +83,16 @@ def unpack(name: str, data: bytes) -> bytes:
 class EngineSetup:
     """Confere o motor e baixa se faltar. status: idle, checking, downloading, ready ou error."""
 
+    errors = ERRORS
+
     def __init__(self, engine: EngineManager) -> None:
         self.engine = engine
+        self.target = ENGINE_DIR / "stockfish" / ("stockfish.exe" if os.name == "nt" else "stockfish")
         self.lock = threading.Lock()
         self.status, self.percent, self.error = "idle", 0, ""
 
     def view(self) -> Dict[str, Any]:
-        return {"status": self.status, "percent": self.percent, "error": ERRORS.get(self.error, "")}
+        return {"status": self.status, "percent": self.percent, "error": self.errors.get(self.error, "")}
 
     def start(self) -> None:
         with self.lock:
@@ -112,28 +115,33 @@ class EngineSetup:
         except Exception:  # sem isto, a tela esperaria para sempre
             self.error, self.status = "network", "error"
 
-    def _download(self) -> None:
+    def source(self) -> Tuple[str, str]:
+        """Endereço e SHA-256 do arquivo para este computador."""
         arch = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
         build = BUILDS.get((platform.system(), arch))
         if not build:
             raise SetupError("system")
-        name, digest = build
+        return RELEASE + build[0], build[1]
+
+    def binary(self, url: str, data: bytes) -> bytes:
+        return unpack(url, data)
+
+    def _download(self) -> None:
+        url, digest = self.source()
         data = bytearray()
-        with open_url(RELEASE + name) as res:
+        with open_url(url) as res:
             total = int(res.headers.get("Content-Length") or 0)
             while chunk := res.read(1 << 18):
                 data += chunk
                 self.percent = min(99, len(data) * 100 // total) if total else 0
         if hashlib.sha256(data).hexdigest() != digest:
             raise SetupError("corrupt")
-        binary = unpack(name, bytes(data))
+        binary = self.binary(url, bytes(data))
         try:
-            folder = ENGINE_DIR / "stockfish"
-            folder.mkdir(parents=True, exist_ok=True)
-            target = folder / ("stockfish.exe" if os.name == "nt" else "stockfish")
-            partial = target.with_name("baixando.tmp")
+            self.target.parent.mkdir(parents=True, exist_ok=True)
+            partial = self.target.with_name(self.target.stem + "-baixando.tmp")
             partial.write_bytes(binary)
             partial.chmod(0o755)
-            partial.replace(target)
+            partial.replace(self.target)
         except OSError:
             raise SetupError("disk")

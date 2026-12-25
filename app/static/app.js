@@ -36,7 +36,7 @@ function mini(fen, color = "white") {
   return h`<div class="mini" aria-hidden="true">${cells}</div>`;
 }
 // Cada adversário tem uma peça; a cor é sempre a que ele está jogando.
-const BOT_PIECE = " PPNNBRRKQQ";
+const BOT_PIECE = " PPNNBRRKQQBNR";
 const botImg = (id, color = "white") => pieceUrl(color[0] + (BOT_PIECE[id] || "K"));
 const tag = code => h`<span class="tag ${code}" title="${LABELS[code]}">${TAGS[code]}</span>`;
 const when = iso => new Date(iso).toLocaleDateString(locale, { day: "numeric", month: "short" }) + ", " + iso.slice(11, 16);
@@ -83,7 +83,7 @@ const colorPicker = (value, random = true) => h`<fieldset class="choices compact
     h`<label class="choice"><input type="radio" name="color" value="${v}" ${v === value ? "checked" : ""}>${p.map(c => h`<img src="${pieceUrl(c)}" alt="">`)}<span>${n}</span></label>`)}</fieldset>`;
 const timeSelect = (times, value) => h`<label>Ritmo<select name="time">${times.map(t => h`<option value="${t.id}" ${t.id === value ? "selected" : ""}>${t.id === "none" ? t.name : `${tr(t.name)}: ${tr(t.about)}`}</option>`)}</select></label>`;
 const variantBox = on => h`<label><input type="checkbox" name="chess960" ${on ? "checked" : ""}> Chess960: as peças da primeira fileira começam sorteadas</label>`;
-const botSelect = (bots, value) => h`<label>Adversário<select name="bot">${bots.map(b => h`<option value="${b.id}" ${b.id === value ? "selected" : ""}>${b.name}, ${low(b.tag)} (${b.rating})</option>`)}</select></label>`;
+const botSelect = (bots, value) => h`<label>Adversário<select name="bot">${bots.filter(b => !b.missing || b.id === value).map(b => h`<option value="${b.id}" ${b.id === value ? "selected" : ""}>${b.name}, ${low(b.tag)} (${b.rating})</option>`)}</select></label>`;
 
 const start = guard(async body => { const s = await api("/sessions", body); location.hash = "#/s/" + s.id; });
 
@@ -290,6 +290,36 @@ function welcome(d) {
   });
 }
 
+const botChoice = (b, suggested) => h`<label class="choice"><input type="radio" name="bot" value="${b.id}" ${b.id === suggested ? "checked" : ""}>
+  <img src="${botImg(b.id)}" alt=""><span><strong>${b.name}</strong><span class="small">${b.tag}${b.id === suggested ? ", sugerido" : ""}</span><br><span class="muted small">${b.max ? "" : tx`Rating ${b.rating}. `}${b.about}</span></span></label>`;
+
+// Motores de outros autores, baixados só quando alguém pede.
+async function showRivals(bots, suggested) {
+  const box = $("#rivals"), mine = bots.filter(b => b.engine);
+  if (!mine.length) return;
+  let d = await api("/rivals"), shown = "";
+  const busy = r => ["checking", "downloading"].includes(r.status);
+  while (box.isConnected) {
+    const now = JSON.stringify(Object.values(d).map(r => [r.status, r.installed]));
+    if (now !== shown) {
+      const picked = $("[name=bot]:checked")?.value;
+      put(box, h`<fieldset class="choices"><legend>Outros motores</legend>${mine.map(b => {
+        const r = d[b.engine];
+        return r.installed ? botChoice(b, suggested) : h`<div class="choice rival"><img src="${botImg(b.id)}" alt=""><span><strong>${b.name}</strong><span class="small">${b.tag}</span><br><span class="muted small">${b.about}</span>
+          <span class="row">${busy(r) ? h`<progress max="100" value="${r.percent}" data-p="${b.engine}" aria-label="${tx`Baixando o ${b.name}`}"></progress>` : h`<button type="button" data-get="${b.engine}">${tx`Baixar (${r.size} MB)`}</button><a class="small" href="${r.home}" target="_blank" rel="noopener">${tx`Código e licença ${r.license}`}</a>`}</span>${r.error ? h`<span class="small" role="alert">${r.error}</span>` : ""}</span></div>`;
+      })}</fieldset>`);
+      const again = picked && $(`[name=bot][value="${picked}"]`);
+      if (again) again.checked = true;
+      box.querySelectorAll("[data-get]").forEach(b => b.onclick = guard(async () => { b.disabled = true; await api("/rivals/" + b.dataset.get, {}); showRivals(bots, suggested); }));
+      shown = now;
+    }
+    box.querySelectorAll("[data-p]").forEach(p => { p.value = d[p.dataset.p].percent; });
+    if (!Object.values(d).some(busy)) return;
+    await wait(700);
+    d = await api("/rivals").catch(() => d);
+  }
+}
+
 async function playPage() {
   const d = await api("/home"), last = prefs.get("game", {});
   put(main, h`<form class="page"><header><h1>Nova partida</h1><p class="muted">A partida é salva a cada lance. Você pode sair e continuar depois.</p></header>
@@ -297,14 +327,15 @@ async function playPage() {
     <fieldset class="choices compact modes"><legend>Modo</legend>
       <label class="choice"><input type="radio" name="mode" value="coach" ${last.mode === "versus" ? "" : "checked"}><span><strong>Treinador</strong><span class="muted small">Com dicas, explicações e voltar lance. Não vale rating.</span></span></label>
       <label class="choice"><input type="radio" name="mode" value="versus" ${last.mode === "versus" ? "checked" : ""}><span><strong>Versus</strong><span class="muted small">Sem ajuda até o fim. Vale rating.</span></span></label></fieldset>
-    ${[...new Set(d.bots.map(b => b.group))].map((g, i) => h`<fieldset class="choices"><legend>${i ? g : tx`Adversários ${low(g)}`}</legend>${d.bots.filter(b => b.group === g).map(b => h`<label class="choice"><input type="radio" name="bot" value="${b.id}" ${b.id === d.suggest.bot ? "checked" : ""}>
-      <img src="${botImg(b.id)}" alt=""><span><strong>${b.name}</strong><span class="small">${b.tag}${b.id === d.suggest.bot ? ", sugerido" : ""}</span><br><span class="muted small">${b.id === 8 ? "" : tx`Rating ${b.rating}. `}${b.about}</span></span></label>`)}</fieldset>`)}
+    ${[...new Set(d.bots.filter(b => !b.engine).map(b => b.group))].map((g, i) => h`<fieldset class="choices"><legend>${i ? g : tx`Adversários ${low(g)}`}</legend>${d.bots.filter(b => b.group === g).map(b => botChoice(b, d.suggest.bot))}</fieldset>`)}
+    <div id="rivals"></div>
     <fieldset class="choices times"><legend>Ritmo</legend>${d.times.map(t => h`<label class="choice"><input type="radio" name="time" value="${t.id}" ${t.id === (last.time || "none") ? "checked" : ""}><span><strong>${t.name}</strong><span class="muted small">${t.about}</span></span></label>`)}</fieldset>
     ${variantBox(last.chess960)}
     ${colorPicker("random")}
     <label class="only-coach"><input type="checkbox" name="coach" checked> Treinador comenta cada lance durante a partida</label>
     <label class="only-coach"><input type="checkbox" name="bar" ${prefs.get("eval", false) ? "checked" : ""}> Mostrar em tempo real a barra de quem está melhor</label>
     <div style="max-width:420px"><button class="primary big">Jogar</button></div></form>`);
+  guard(showRivals)(d.bots, d.suggest.bot);
   $("#friend").onclick = guard(() => inviteFriend(d.times));
   $("form").onsubmit = e => {
     e.preventDefault();
@@ -366,12 +397,12 @@ async function openingsPage() {
   const d = await api("/home"), due = d.openings_due;
   const card = o => h`<article class="card" data-card="${o.id}"><div data-line="${o.id}"></div>
     <div><h3>${o.name}</h3><p class="small muted">${LEVEL_NAMES[o.level]}${o.mastered ? ". Dominada" : o.drills ? tx`. Praticada ${o.drills}x` : ""}${o.due ? tx`. Rever ${inDays(o.due)}` : ""}</p><p class="small">${o.idea}</p>
-    <div class="row"><button class="${o.drills ? "" : "primary"}" data-o="${o.id}" data-g="1">Aprender</button><button class="${o.drills ? "primary" : ""}" data-o="${o.id}">Praticar</button></div></div></article>`;
+    <div class="row"><button class="${o.drills ? "" : "primary"}" data-o="${o.id}" data-g="1">Aprender</button><button class="${o.drills ? "primary" : ""}" data-o="${o.id}">Praticar</button><a class="small" href="#/explorador/${o.moves.join("-")}">Explorar</a></div></div></article>`;
   const group = (color, title) => h`<section data-group><h2>${title}</h2>${Object.entries(FAMILIES).map(([f, name]) => {
     const list = d.openings.filter(o => o.color === color && o.family === f).sort((a, b) => a.level - b.level);
     return list.length ? h`<section data-group><h3 class="muted">${name}</h3><div class="cards">${list.map(card)}</div></section>` : "";
   })}</section>`;
-  put(main, h`<div class="page"><header><h1>Aberturas</h1><p class="muted">Aprender mostra cada lance. Praticar pede que você se lembre.</p></header>
+  put(main, h`<div class="page"><header class="row between"><div><h1>Aberturas</h1><p class="muted">Aprender mostra cada lance. Praticar pede que você se lembre.</p></div><a class="btn" href="#/explorador">Explorar partidas de mestres</a></header>
     ${d.openings.some(o => o.due) ? h`<section class="panel row between"><div><h2>Revisão de hoje</h2><p class="muted small">${due.length ? (due.length > 1 ? tx`${due.length} linhas para rever, começando pelas que você mais erra:` : tr("1 linha para rever:")) + ` ${list(due.slice(0, 3).map(id => d.openings.find(o => o.id === id).name))}${due.length > 3 ? "..." : "."}` : tx`Tudo em dia. A próxima volta ${inDays(d.openings.map(o => o.due).filter(Boolean).sort()[0])}.`}</p></div>
       <button class="primary" id="due" ${due.length ? "" : "disabled"}>Rever agora</button></section>` : ""}
     <div class="filters"><input type="text" id="find" aria-label="Buscar abertura" placeholder="Buscar pelo nome">
@@ -395,6 +426,121 @@ async function openingsPage() {
 }
 
 const ENDGAME_GROUPS = { mates: "Mates básicos", peoes: "Rei e peões", torres: "Torres", pecas: "Dama e bispos" };
+// --- Explorador de partidas de mestres --------------------------------------------
+const many = n => n.toLocaleString(locale);
+async function explorerPage(line) {
+  let moves = line ? line.split("-") : [], ahead = [], side = "white", d, asked = 0;
+  const { bots } = await api("/home");
+  put(main, h`<div class="play"><div class="board-col"><div class="strip" id="top"></div><div class="board" id="board" role="application"></div><div class="strip"></div></div><aside class="side" id="side"></aside></div>`);
+  const board = new Board($("#board"), uci => go([...moves, uci]));
+  const show = () => board.set({ ...d.position, orientation: side, last: moves[moves.length - 1] });
+  const share = (n, total) => Math.round(n / total * 100);
+  const bar = m => h`<span class="wdb" role="img" aria-label="${tx`Brancas ${share(m.white, m.total)}%, empates ${share(m.draws, m.total)}%, pretas ${share(m.black, m.total)}%`}">${["white", "draws", "black"].map(k => h`<i class="${k}" style="flex:${m[k]}">${share(m[k], m.total) > 14 ? share(m[k], m.total) + "%" : ""}</i>`)}</span>`;
+  const go = guard(async next => {
+    const mine = ++asked, slow = setTimeout(() => $("#side")?.setAttribute("aria-busy", "true"), 200);
+    let r;
+    try { r = await api("/explorer?play=" + next.join(",")); }
+    catch (e) { if (d) show(); throw e; }
+    finally { clearTimeout(slow); }
+    if (mine !== asked || !board.el.isConnected) return;
+    if (d && next.length > moves.length) moveSound(r.san[r.san.length - 1]);
+    d = r; moves = r.moves;
+    if (ahead.slice(0, moves.length).join() !== moves.join()) ahead = moves;
+    history.replaceState(null, "", "#/explorador" + (moves.length ? "/" + moves.join("-") : ""));
+    draw();
+  });
+  const draw = () => {
+    const m = d.masters, turn = d.position.turn;
+    show();
+    put($("#top"), h`<strong>${d.opening ? d.opening.name : moves.length ? "Fora das aberturas conhecidas" : "Posição inicial"}</strong>`);
+    put($("#side"), h`<header><h1 class="h2">Explorador de mestres</h1><p class="muted small">${moves.length ? d.san.map((s, i) => (i % 2 ? "" : i / 2 + 1 + ". ") + fig(s, i % 2 ? "black" : "white")).join(" ") : "Faça um lance no tabuleiro ou escolha um da lista."}</p></header>
+      <div class="scroll">
+        ${d.error ? h`<div class="block"><p role="alert">${d.error}</p><div class="row"><button id="again">Tentar de novo</button></div></div>` : !m.total ? h`<div class="block"><p class="muted">Nenhuma partida de mestre chegou a esta posição.</p></div>` : h`
+        <div class="block"><p>${m.total === 1 ? "1 partida de mestre nesta posição." : tx`${many(m.total)} partidas de mestres nesta posição.`}</p>${bar(m)}<p class="muted small">Vitórias das brancas, empates e vitórias das pretas.</p></div>
+        <div class="block exp">${m.moves.map(x => h`<button data-m="${x.uci}"><b>${fig(x.san, turn)}</b><span class="num small muted">${many(x.total)}</span>${bar(x)}</button>`)}</div>
+        ${m.games.length ? h`<div class="block"><h2 class="h3">Partidas de destaque</h2><ul class="games">${m.games.map(g => h`<li><a href="https://lichess.org/import/master/${g.id}/white" target="_blank" rel="noopener">${asIs(g.white.name)} (${g.white.rating}) x ${asIs(g.black.name)} (${g.black.rating})</a> <span class="muted small">${g.winner === "white" ? "1-0" : g.winner === "black" ? "0-1" : "½-½"}, ${g.year}</span></li>`)}</ul></div>` : ""}`}
+        ${d.book.length ? h`<div class="block"><p class="small">No seu livro: ${list(d.book.slice(0, 4).map(b => `${fig(b.san, turn)} (${num(b.percent)}%)`))}.</p></div>` : ""}
+        <div class="block"><p class="muted small">Partidas de mestres reunidas pelo Lichess. As principais aberturas já vêm com o programa, e as posições que você visita ficam guardadas para usar sem internet. As outras são buscadas no Lichess, que recebe só os lances do tabuleiro.</p></div>
+      </div>
+      <footer><div class="row fill"><button id="back" ${moves.length ? "" : "disabled"}>Voltar lance</button><button id="next" ${ahead.length > moves.length ? "" : "disabled"}>Avançar</button><button id="flip">Virar</button></div>
+        <div class="row fill"><button id="study">Analisar</button><button class="primary" id="game">Jogar daqui</button></div></footer>`);
+    $("#side").removeAttribute("aria-busy");
+    main.querySelectorAll("[data-m]").forEach(b => {
+      b.onclick = () => go([...moves, b.dataset.m]);
+      b.onmouseenter = b.onfocus = () => { board.pos.arrows = [{ uci: b.dataset.m, kind: "info" }]; board.drawArrows(); };
+      b.onmouseleave = b.onblur = () => { board.pos.arrows = []; board.drawArrows(); };
+    });
+    if ($("#again")) $("#again").onclick = () => go(moves);
+    $("#back").onclick = () => go(moves.slice(0, -1));
+    $("#next").onclick = () => go(ahead.slice(0, moves.length + 1));
+    $("#flip").onclick = () => { side = other(side); show(); };
+    $("#study").onclick = () => start({ kind: "analysis", moves });
+    $("#game").onclick = guard(async () => {
+      const f = await form("Jogar daqui", h`${botSelect(bots, 5)}${colorPicker(d.position.turn, false)}`, "Jogar");
+      if (f) start({ kind: "play", bot: +f.bot, color: f.color, coach: true, moves });
+    });
+  };
+  await go(moves);
+  if (!d) await go([]);
+}
+
+// --- Lições ----------------------------------------------------------------------
+async function lessonsPage(id) {
+  if (id) return lessonPage(id);
+  const all = await api("/lessons"), done = all.filter(x => x.done).length;
+  put(main, h`<div class="page"><header><h1>Lições</h1><p class="muted">Ideias curtas para entender o que fazer, com lances para você encontrar. ${done ? tx`${done} de ${all.length} concluídas.` : ""}</p></header>
+    ${[...new Set(all.map(x => x.group))].map(g => h`<section><h2>${g}</h2><div class="cards">${all.filter(x => x.group === g).map(x => h`<article class="card">${mini(x.fen)}<div><h3>${x.name}</h3>
+      <p class="small muted">${LEVEL_NAMES[x.level]}. ${tx`${x.steps} passos`}${x.done ? ". Concluída" : ""}</p><p class="small">${x.about}</p>
+      <div class="row"><a class="btn ${x.done ? "" : "primary"}" href="#/licoes/${x.id}">${x.done ? "Rever" : "Começar"}</a></div></div></article>`)}</div></section>`)}</div>`);
+}
+
+async function lessonPage(id) {
+  const d = await api("/lessons/" + id), n = d.steps.length;
+  let i = 0, played = null, note = null;
+  put(main, h`<div class="play"><div class="board-col"><div class="strip" id="top"></div><div class="board" id="board" role="application"></div><div class="strip"></div></div><aside class="side" id="side"></aside></div>`);
+  const board = new Board($("#board"), uci => answer(uci));
+  // O tabuleiro fica do lado de quem vai jogar neste passo ou no próximo que pedir um lance.
+  const sideOf = k => (d.steps.slice(k).find(s => s.find) || [...d.steps.slice(0, k + 1)].reverse().find(s => s.find)).position.turn;
+  const arrows = s => (s.arrows || []).map(uci => ({ uci, kind: "info" }));
+  const show = (pos, extra = {}) => board.set({ ...pos, legal: {}, orientation: sideOf(i), ...extra });
+  const ready = () => { const s = d.steps[i]; show(s.position, { arrows: arrows(s), legal: s.find ? s.position.legal : {} }); };
+  const answer = async uci => {
+    const s = d.steps[i], at = i;
+    if (!s.find.includes(uci)) {
+      note = { bad: true, text: "Não é a ideia desta lição. Tente de novo." };
+      sound("bad"); ready(); return draw();
+    }
+    const a = s.after[uci];
+    played = uci; note = { text: s.done };
+    show(a.position, { last: uci }); moveSound(a.san); draw();
+    if (!a.replied) return;
+    await wait(900);
+    if (i !== at || played !== uci || !board.el.isConnected) return;
+    show(a.replied, { last: s.reply }); moveSound(a.reply_san);
+  };
+  const step = k => { i = k; played = null; note = null; ready(); draw(); };
+  const finish = guard(async () => {
+    await api("/lessons/" + id, {});
+    sound("good");
+    put($("#side"), h`<header><h1 class="h2">Lição concluída</h1><p class="muted small">${d.name}</p></header><div class="scroll"><div class="block"><p>Para fixar, procure essa ideia na sua próxima partida.</p></div></div>
+      <footer><div class="row fill"><a class="btn" href="#/licoes">Todas as lições</a>${d.next ? h`<a class="btn primary" href="#/licoes/${d.next}">Próxima lição</a>` : ""}</div></footer>`);
+  });
+  const draw = () => {
+    const s = d.steps[i], open = s.find && !played;
+    put($("#side"), h`<header><h1 class="h2">${d.name}</h1><p class="muted small">${tx`Passo ${i + 1} de ${n}`}</p><progress max="${n}" value="${i + (open ? 0 : 1)}" aria-label="Andamento da lição"></progress></header>
+      <div class="scroll"><div class="block lesson"><p>${s.text}</p>${open ? h`<p class="your-turn">${s.position.turn === "white" ? "Sua vez: jogue de brancas." : "Sua vez: jogue de pretas."}</p>` : ""}</div>
+        ${note ? h`<div class="block" role="status"><p><strong>${note.bad ? "Ainda não." : "Isso!"}</strong> ${note.text}</p></div>` : ""}</div>
+      <footer>${open ? h`<div class="row fill"><button id="hint">Dica</button><button id="reveal">Mostrar lance</button></div>` : ""}
+        <div class="row fill"><button id="back" ${i ? "" : "disabled"}>Voltar</button><button class="primary" id="next" ${open ? "disabled" : ""}>${i === n - 1 ? "Concluir lição" : "Continuar"}</button></div></footer>`);
+    $("#back").onclick = () => step(i - 1);
+    $("#next").onclick = () => (i === n - 1 ? finish() : step(i + 1));
+    if (!open) return;
+    $("#hint").onclick = () => { note = { bad: false, hint: true, text: s.hint }; draw(); $(".block[role=status] strong").textContent = tr("Dica:"); };
+    $("#reveal").onclick = () => { ready(); board.pos.arrows = [{ uci: s.find[0], kind: "best" }]; board.drawArrows(); };
+  };
+  step(0);
+}
+
 async function endgamesPage() {
   const d = await api("/home"), done = d.endgames.filter(e => e.done).length;
   const card = e => h`<article class="card">${mini(e.fen, e.color)}<div><h3>${e.name}</h3>
@@ -1150,14 +1296,14 @@ async function sessionPage(id) {
 }
 
 // --- Rotas -------------------------------------------------------------------------
-const routes = { "": home, jogar: playPage, problemas: puzzlesPage, aberturas: openingsPage, finais: endgamesPage, analise: analysisPage, historico: () => historyPage(), progresso: progressPage, usuarios: usersPage, aparencia: lookPage, sobre: aboutPage, livros: booksPage };
+const routes = { "": home, jogar: playPage, problemas: puzzlesPage, aberturas: openingsPage, finais: endgamesPage, analise: analysisPage, historico: () => historyPage(), progresso: progressPage, usuarios: usersPage, aparencia: lookPage, sobre: aboutPage, livros: booksPage, licoes: lessonsPage, explorador: explorerPage };
 async function route() {
   if (live) live.alive = false;
   live = null;
   if (dialog.open) dialog.close();
   const [, name = "", id] = location.hash.split("/");
   document.querySelectorAll("[data-nav]").forEach(a => a.dataset.nav === name ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
-  try { await (name === "s" ? sessionPage(id) : (routes[name] || home)()); scrollTo(0, 0); }
+  try { await (name === "s" ? sessionPage(id) : (routes[name] || home)(id)); scrollTo(0, 0); }
   catch (e) { put(main, h`<div class="page"><p class="empty">${e.message} <a href="#/">Voltar ao início</a></p></div>`); }
 }
 // Na primeira vez o Stockfish é baixado com a interface já aberta; este aviso acompanha.
