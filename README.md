@@ -21,6 +21,8 @@ The [Releases](https://github.com/xToshiro/chess-coach/releases/latest) page has
 - **`ChessCoachSetup.exe`** (recommended): installer. You choose where to install, where to keep your games, the shortcuts, whether it is just for you or for everyone on the computer, the OneDrive copy and the new version notice.
 - **`ChessCoach.exe`**: the standalone program, with nothing to install. Just double-click it.
 
+> **Use the installer for now.** Microsoft Defender may block the standalone `ChessCoach.exe` of version 2.8.2 (`Wacatac`, ending in `!ml`). We believe this is a false positive: GitHub builds the file from this code, and Microsoft has been analyzing it since December 25, 2026, with no answer yet. The project also intends to apply for a [digital signature](#code-signing-policy). Until then, notices like this may appear. Do not turn off your antivirus to use the program.
+
 The files are not digitally signed, so Windows may show a "Windows protected your PC" notice. If you downloaded them from this page, choose **More info > Run anyway**.
 
 #### Check your download
