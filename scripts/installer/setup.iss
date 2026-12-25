@@ -54,7 +54,7 @@ Name: "updates"; Description: "{cm:Updates}"; GroupDescription: "{cm:Preferences
 Name: "backup"; Description: "{cm:Backup}"; GroupDescription: "{cm:Preferences}"; Check: BackupMakesSense
 
 [Files]
-Source: "..\..\dist\ChessCoach.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\dist\ChessCoach\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 
 [Icons]
@@ -62,6 +62,8 @@ Name: "{autoprograms}\Chess Coach"; Filename: "{app}\ChessCoach.exe"; WorkingDir
 Name: "{autodesktop}\Chess Coach"; Filename: "{app}\ChessCoach.exe"; WorkingDir: "{app}"; Tasks: desktop
 
 [InstallDelete]
+; Partes da versão anterior que a nova talvez não use.
+Type: filesandordirs; Name: "{app}\_internal"
 ; Ao instalar de novo, um atalho desmarcado sai.
 Type: files; Name: "{autoprograms}\Chess Coach.lnk"
 Type: files; Name: "{autodesktop}\Chess Coach.lnk"

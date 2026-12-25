@@ -20,6 +20,6 @@ PLACES = [
 compiler = next((p / "ISCC.exe" for p in PLACES if (p / "ISCC.exe").exists()), None)
 if not compiler:
     sys.exit("Instale o Inno Setup 6: https://jrsoftware.org/isdl.php")
-if not (ROOT / "dist" / "ChessCoach.exe").exists():
+if not (ROOT / "dist" / "ChessCoach" / "ChessCoach.exe").exists():
     sys.exit("Gere antes o executável: python scripts/build_exe.py")
 sys.exit(subprocess.call([str(compiler), "/Qp", f"/DVersion={VERSION}", str(ROOT / "scripts" / "installer" / "setup.iss")]))

@@ -1,7 +1,10 @@
-"""Gera o executável em dist/, sem exigir Python de quem for usar.
+"""Gera o executável em dist/, sem exigir Python de quem for usar. No Windows, também a pasta do instalador.
 
 Uso: pip install -r requirements.txt pyinstaller && python scripts/build_exe.py
 Cada sistema gera o seu: rode no Windows, no Linux ou no macOS.
+
+O programa publicado usa um PyInstaller compilado na hora (ver .github/workflows/release.yml). O
+iniciador que vem pronto é o mesmo de muitos programas maliciosos, e antivírus confundem os dois.
 """
 import os
 import sys
@@ -15,8 +18,6 @@ ROOT = Path(__file__).resolve().parent.parent
 WORK = tempfile.mkdtemp(prefix="chess-coach-")
 sys.path.insert(0, str(ROOT))
 from app.version import VERSION  # noqa: E402
-
-DATA = ["app/static", "app/data", "books/eco"]
 
 # Nome, versão e licença que o Windows mostra em Propriedades > Detalhes.
 NUMBERS = tuple(map(int, VERSION.split("."))) + (0,)
@@ -32,13 +33,8 @@ INFO.write_text(f"""VSVersionInfo(
         VarFileInfo([VarStruct('Translation', [1033, 1200])])])
 """, encoding="utf-8")
 
+os.environ.update(CC_ROOT=str(ROOT), CC_INFO=str(INFO))
 PyInstaller.__main__.run([
-    str(ROOT / "iniciar.py"),
-    "--onefile", "--noconfirm", "--console", "--name", "ChessCoach",
-    "--paths", str(ROOT),
-    "--distpath", str(ROOT / "dist"), "--workpath", WORK, "--specpath", WORK,
-    "--icon", str(ROOT / "scripts" / "icon.ico") if os.name == "nt" else "NONE",
-    *(("--version-file", str(INFO)) if os.name == "nt" else ()),
-    "--collect-submodules", "uvicorn",
-    *[arg for d in DATA for arg in ("--add-data", f"{ROOT / d}{os.pathsep}{d}")],
+    str(ROOT / "scripts" / "chess-coach.spec"), "--noconfirm",
+    "--distpath", str(ROOT / "dist"), "--workpath", WORK,
 ])
