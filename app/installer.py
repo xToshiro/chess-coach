@@ -11,7 +11,7 @@ import threading
 import urllib.error
 import urllib.request
 import zipfile
-from typing import Any, Dict, Tuple
+from typing import Any, Callable, Dict, Tuple
 
 from app.engine import EngineManager
 from app.paths import ENGINE_DIR, FROZEN
@@ -54,16 +54,29 @@ class SetupError(Exception):
     """O argumento é uma chave de ERRORS."""
 
 
-def open_url(url: str) -> Any:
+def open_url(url: str, timeout: int = 60) -> Any:
     try:
-        return urllib.request.urlopen(url, timeout=60)
+        return urllib.request.urlopen(url, timeout=timeout)
     except urllib.error.URLError as exc:
         if FROZEN or not isinstance(exc.reason, ssl.SSLError):
             raise
     # O Python do python.org no macOS vem sem certificados; usa os que acompanham o pip.
     from pip._vendor import certifi
 
-    return urllib.request.urlopen(url, timeout=60, context=ssl.create_default_context(cafile=certifi.where()))
+    return urllib.request.urlopen(url, timeout=timeout, context=ssl.create_default_context(cafile=certifi.where()))
+
+
+def download(url: str, digest: str, progress: Callable[[int], None]) -> bytes:
+    """O arquivo inteiro, conferido pelo SHA-256. `progress` recebe de 0 a 99."""
+    data = bytearray()
+    with open_url(url) as res:
+        total = int(res.headers.get("Content-Length") or 0)
+        while chunk := res.read(1 << 18):
+            data += chunk
+            progress(min(99, len(data) * 100 // total) if total else 0)
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise SetupError("corrupt")
+    return bytes(data)
 
 
 def is_engine(name: str) -> bool:
@@ -128,15 +141,7 @@ class EngineSetup:
 
     def _download(self) -> None:
         url, digest = self.source()
-        data = bytearray()
-        with open_url(url) as res:
-            total = int(res.headers.get("Content-Length") or 0)
-            while chunk := res.read(1 << 18):
-                data += chunk
-                self.percent = min(99, len(data) * 100 // total) if total else 0
-        if hashlib.sha256(data).hexdigest() != digest:
-            raise SetupError("corrupt")
-        binary = self.binary(url, bytes(data))
+        binary = self.binary(url, download(url, digest, lambda p: setattr(self, "percent", p)))
         try:
             self.target.parent.mkdir(parents=True, exist_ok=True)
             partial = self.target.with_name(self.target.stem + "-baixando.tmp")

@@ -416,3 +416,10 @@ body.guest { grid-template-columns: minmax(0, 1fr); }
 .lesson p { font-size: 17px; line-height: 1.5; }
 .choice.rival, .choice.rival:hover { cursor: default; background: var(--panel); }
 .choice.rival .row { margin-top: 6px; }
+.about-page .store { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.store li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(120px, auto); gap: 14px; align-items: center; }
+.store .done-mark { text-align: right; }
+.store p { margin: 0; }
+#update:empty { display: none; }
+.update { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+.update p { margin: 0; }

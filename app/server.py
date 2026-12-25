@@ -22,8 +22,9 @@ from fastapi.staticfiles import StaticFiles
 from starlette.requests import cookie_parser
 from pydantic import BaseModel, Field
 
-from app import coach, explorer, lan, progress, rating, rivals, store
+from app import coach, explorer, lan, progress, rating, rivals, store, updates
 from app.books import OpeningDatabase, PolyglotManager
+from app.bookstore import Bookstore
 from app import online
 from app.content import AIMS, BOTS, ENDGAMES, OPENINGS, PROFILES, TIMES
 from app.engine import EngineManager, EngineMissing, find_stockfish
@@ -39,6 +40,7 @@ eco_db = OpeningDatabase()
 polyglot_mgr = PolyglotManager()
 engine_mgr = EngineManager()
 engine_setup = EngineSetup(engine_mgr)
+bookstore = Bookstore()
 PACK: Dict[str, Dict[str, Any]] = {
     p["id"]: p for p in (json.loads(PUZZLES_PATH.read_text(encoding="utf-8")) if PUZZLES_PATH.exists() else [])
 }
@@ -98,7 +100,7 @@ def user_from_cookie(headers: Dict[bytes, bytes]) -> Optional[str]:
     return store.pick_user(cookie_parser(headers.get(b"cookie", b"").decode("latin-1")).get(USER_COOKIE))
 
 
-app = FastAPI(title="Chess Coach", version="2.6.1", lifespan=lifespan)
+app = FastAPI(title="Chess Coach", version="2.7.0", lifespan=lifespan)
 app.add_middleware(UserContext, pick=user_from_cookie)
 # Só aceita acesso desta máquina, mesmo se outro site tentar apontar para cá.
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
@@ -543,6 +545,10 @@ class AnalyzeRequest(BaseModel):
     time_limit: float = 0.8
 
 
+class BooksRequest(BaseModel):
+    names: List[str] = Field(max_length=10)
+
+
 class BookRequest(BaseModel):
     name: str
 
@@ -796,6 +802,11 @@ def api_about() -> Dict[str, Any]:
     return {"version": app.version}
 
 
+@app.get("/api/update")
+def api_update(now: bool = False) -> Dict[str, Any]:
+    return updates.check(app.version, now)
+
+
 @app.get("/api/home")
 def api_home() -> Dict[str, Any]:
     sessions = store.all_sessions()
@@ -980,7 +991,7 @@ def api_lesson_done(lid: str) -> Dict[str, Any]:
 
 
 def books_view() -> Dict[str, Any]:
-    return {"books": polyglot_mgr.list_books(), "folder": str(polyglot_mgr.book_dir)}
+    return {"books": polyglot_mgr.list_books(), "folder": str(polyglot_mgr.book_dir), "store": bookstore.view(polyglot_mgr)}
 
 
 @app.get("/api/books")
@@ -1004,6 +1015,13 @@ async def api_book_add(name: str, request: Request) -> Dict[str, Any]:
             raise bad("Esse arquivo é grande demais. O limite é 200 MB.", 413)
     if not polyglot_mgr.add(name, bytes(data)):
         raise bad("Esse arquivo não é um livro Polyglot. Ele pode ter vindo incompleto.")
+    return books_view()
+
+
+@app.post("/api/books/download")
+def api_books_download(req: BooksRequest) -> Dict[str, Any]:
+    """Começa a baixar em segundo plano; o andamento aparece em /api/books."""
+    bookstore.start(req.names, polyglot_mgr)
     return books_view()
 
 

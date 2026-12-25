@@ -157,10 +157,25 @@ async function lookPage() {
 }
 
 const REPO = "https://github.com/xToshiro/chess-coach";
+const updateText = u => h`<strong>${tx`Versão ${asIs(u.latest)} disponível`}</strong><p class="muted small">${u.exe ? "Baixe o novo arquivo e coloque no lugar do atual. Suas partidas continuam salvas." : "Use git pull, ou baixe o projeto de novo e copie a pasta games para ele."}</p>`;
+const updateLink = () => h`<a class="btn primary" href="${REPO}/releases/latest" target="_blank" rel="noopener">Ver a nova versão</a>`;
+
+// Aviso no Início. Sem internet não aparece nada, e "Agora não" vale até a versão seguinte.
+async function showUpdate() {
+  const box = $("#update"), u = await api("/update").catch(() => null);
+  let skip = "";
+  try { skip = localStorage.getItem("cc.skip"); } catch { /* mostra sempre */ }
+  if (!u?.newer || u.latest === skip) return;
+  put(box, h`<div class="panel update" role="status"><div>${updateText(u)}</div><div class="row">${updateLink()}<button>Agora não</button></div></div>`);
+  $("button", box).onclick = () => { try { localStorage.setItem("cc.skip", u.latest); } catch { /* volta na próxima vez */ } put(box, ""); };
+}
+
 async function aboutPage() {
   const { version } = await api("/about");
   const link = (url, text) => h`<a href="${url}" target="_blank" rel="noopener">${text}</a>`;
   put(main, h`<div class="page about-page"><header><h1>Sobre o Chess Coach</h1><p class="muted">Versão ${version}</p></header>
+    <section class="panel"><h2>Atualização</h2><div id="update"><button>Procurar nova versão</button></div>
+      <p class="muted small">Ao abrir, o programa pergunta ao GitHub qual é a última versão. Nenhum dado seu é enviado.</p></section>
     <section class="panel"><h2>Objetivo</h2><p>Reunir num só lugar o ciclo inteiro do treino: jogar, ver o que deu errado e por quê, e depois treinar exatamente aquilo.</p>
       <p>Começou como um projeto pessoal, para treinar xadrez nas férias. É gratuito e de código aberto, para que qualquer pessoa possa usar.</p></section>
     <section class="panel"><h2>Criador</h2><p>${asIs("Jairo Ivo")}, ${link("https://github.com/xToshiro", asIs("@xToshiro"))}</p></section>
@@ -174,22 +189,35 @@ async function aboutPage() {
       <li>${link("https://stockfishchess.org/", asIs("Stockfish"))} (GPL-3.0)</li>
       <li>${link("https://github.com/niklasf/python-chess", asIs("python-chess"))} (GPL-3.0), com as peças de Colin M.L. Burnett</li>
       <li>${link("https://github.com/lichess-org/chess-openings", asIs("chess-openings"))}, do Lichess (CC0)</li></ul></section></div>`);
+  const box = $("#update");
+  $("button", box).onclick = guard(async e => {
+    e.target.disabled = true;
+    const u = await api("/update?now=true").finally(() => { e.target.disabled = false; });
+    if (!u.latest) throw new Error("Não consegui falar com o GitHub. Confira sua internet.");
+    put(box, u.newer ? h`${updateText(u)}<div class="row">${updateLink()}</div>` : h`<p role="status">Você já tem a versão mais nova.</p>`);
+  });
 }
 
 // Livros Polyglot: opcionais e de terceiros, por isso a pessoa baixa e escolhe o arquivo aqui.
-const BOOKS = "https://github.com/michaeldv/donna_opening_books/blob/master/";
+const BOOKS = "https://github.com/michaeldv/donna_opening_books";
 async function booksPage() {
+  let shown = "";
+  const busy = b => ["waiting", "downloading"].includes(b.status);
   const show = d => {
-    const link = file => h`<a href="${BOOKS + file}" target="_blank" rel="noopener">${asIs(file)}</a>`;
+    const missing = d.store.filter(b => !b.installed && !busy(b));
     put(main, h`<div class="page about-page"><header><h1>Livros de abertura</h1><p class="muted">São opcionais: o Chess Coach funciona sem eles.</p></header>
       <section class="panel"><h2>Para que servem</h2><p>Um livro guarda os lances mais jogados no começo das partidas. Com ele, os adversários variam mais as aberturas e a análise mostra o que mais se joga em cada posição.</p></section>
-      <section class="panel"><h2>Como colocar um livro</h2><ol class="steps">
-        <li><p>Abra um destes e clique no botão de download da página:</p><ul><li>${link("gm2001.bin")}: partidas de mestres, 0,5 MB. Bom para começar.</li><li>${link("rodent.bin")}: do motor Rodent, 2,8 MB.</li><li>${link("komodo.bin")}: do motor Komodo, 9,3 MB.</li></ul>
-          <p class="muted small">Os arquivos são de terceiros e não vêm com o programa, porque a licença deles não foi confirmada.</p></li>
-        <li><p>Escolha aqui o arquivo que você baixou:</p><div class="row"><label class="btn">Escolher arquivo<input type="file" id="book" accept=".bin" hidden></label></div></li></ol>
+      <section class="panel"><div class="row between"><h2>Baixar</h2>${missing.length > 1 ? h`<button class="primary" id="all">${tx`Baixar todos (${num(missing.reduce((n, b) => n + b.size, 0).toFixed(1))} MB)`}</button>` : ""}</div>
+        <ul class="store">${d.store.map(b => h`<li><div><strong>${asIs(b.name)}</strong><p class="muted small">${b.about}</p>${b.error ? h`<p class="small" role="alert">${b.error}</p>` : ""}</div>
+          ${b.installed ? h`<span class="done-mark">Baixado</span>` : busy(b) ? h`<progress max="100" value="${b.percent}" data-p="${b.name}" aria-label="${tx`Baixando o ${b.name}`}"></progress>` : h`<button data-get="${b.name}">${tx`Baixar (${num(b.size)} MB)`}</button>`}</li>`)}</ul>
+        <p class="muted small">Os arquivos são de terceiros e vêm direto da <a href="${BOOKS}" target="_blank" rel="noopener">página de origem</a>. A licença deles não foi confirmada, por isso não acompanham o programa.</p></section>
+      <section class="panel"><h2>Seus livros</h2>${d.books.length ? h`<fieldset class="choices"><legend>Livro em uso</legend>${d.books.map(b => h`<label class="choice"><input type="radio" name="book" value="${b.name}" ${b.active ? "checked" : ""}><span>${asIs(b.name)}</span></label>`)}</fieldset>` : h`<p class="muted">Nenhum livro ainda.</p>`}
+        <p>Tem outro livro no formato Polyglot? Escolha o arquivo .bin:</p><div class="row"><label class="btn">Escolher arquivo<input type="file" id="book" accept=".bin" hidden></label></div>
         <p class="muted small">Se preferir, copie o arquivo .bin para esta pasta e abra esta página de novo: <code class="path">${asIs(d.folder)}</code></p></section>
-      <section class="panel"><h2>Seus livros</h2>${d.books.length ? h`<fieldset class="choices"><legend>Livro em uso</legend>${d.books.map(b => h`<label class="choice"><input type="radio" name="book" value="${b.name}" ${b.active ? "checked" : ""}><span>${asIs(b.name)}</span></label>`)}</fieldset>` : h`<p class="muted">Nenhum livro ainda.</p>`}</section>
-      <div><a class="btn primary" href="#/">${d.books.length ? "Ir para o treino" : "Continuar sem livro"}</a></div></div>`);
+      <div><a class="btn primary" href="#/">${d.books.length || d.store.some(busy) ? "Ir para o treino" : "Continuar sem livro"}</a></div></div>`);
+    const get = names => guard(async () => { await api("/books/download", { names }); booksPage(); });
+    if ($("#all")) $("#all").onclick = get(missing.map(b => b.name));
+    main.querySelectorAll("[data-get]").forEach(b => b.onclick = get([b.dataset.get]));
     $("#book").onchange = guard(async e => {
       const file = e.target.files[0];
       if (!file) return;
@@ -204,7 +232,16 @@ async function booksPage() {
     });
     main.querySelectorAll("[name=book]").forEach(b => b.onchange = guard(async () => { await api("/book", { name: b.value }); toast("Livro trocado."); }));
   };
-  show(await api("/books"));
+  let d = await api("/books"), page;
+  // Só redesenha quando algum livro muda de estado; no resto do tempo, move as barras.
+  do {
+    const now = JSON.stringify([d.books, d.store.map(b => [b.status, b.installed])]);
+    if (now !== shown) { show(d); page = main.firstElementChild; shown = now; }
+    for (const bar of main.querySelectorAll("[data-p]")) bar.value = d.store.find(b => b.name === bar.dataset.p).percent;
+    if (!d.store.some(busy)) return;
+    await wait(400);
+    d = await api("/books").catch(() => d);
+  } while (page.isConnected);
 }
 
 async function editGoals(g) {
@@ -229,6 +266,7 @@ async function home() {
   put(main, h`<div class="page">
     <header>${d.user.name === "Jogador" ? "" : h`<p class="muted">Olá, ${asIs(d.user.name)}</p>`}<h1>${all ? "Treino de hoje concluído" : "Treino de hoje"}</h1>
       <p class="muted">${all ? "Bom trabalho. Se quiser continuar, reveja sua última partida." : "Passos curtos, ajustados ao seu nível, às suas metas e aos seus erros."}</p></header>
+    <div id="update"></div>
     <div class="home-grid">
       <section>
         <ol class="plan panel">
@@ -261,6 +299,7 @@ async function home() {
   $("#goals").onclick = guard(() => editGoals(g));
   $("#profile").onchange = guard(async e => { await api("/profile", { profile: e.target.value }); home(); });
   bindDelete(guard(home));
+  showUpdate();
 }
 
 // Configuração inicial. Trocar o idioma recarrega a página, então o que já foi preenchido fica na aba.
@@ -268,23 +307,26 @@ function welcome(d) {
   const key = "cc.setup." + d.user.id;
   let draft = {};
   try { draft = JSON.parse(sessionStorage.getItem(key)) || {}; } catch { /* começa vazio */ }
-  const now = { name: d.user.name === "Jogador" ? "" : d.user.name, piece: d.user.piece, aim: d.aims[0].id, ...draft };
+  const now = { name: d.user.name === "Jogador" ? "" : d.user.name, piece: d.user.piece, aim: d.aims[0].id, ...draft }, wantBooks = !draft.lang || !!draft.books;
   const pick = (name, title, list, icons) => h`<fieldset class="choices"><legend>${title}</legend>${list.map((o, i) => h`<label class="choice"><input type="radio" name="${name}" value="${o.id}" ${o.id === now[name] ? "checked" : ""} required>
     <img src="${pieceUrl(icons[i])}" alt=""><span><strong>${o.name}</strong><span class="muted small">${o.about}</span></span></label>`)}</fieldset>`;
   put(main, h`<form class="page setup"><header><h1>Vamos montar seu treino</h1><p class="muted">Escolha o que mais combina com você. Dá para mudar depois.</p></header>
     <div class="narrow">${langSelect()}${userFields(now)}</div>
     ${pick("profile", "Seu nível", d.profiles, ["wP", "wN", "wR", "wQ"])}
     ${pick("aim", "Seu objetivo", d.aims, ["wK", "wN", "wB", "wQ", "wP"])}
+    ${d.books.length ? "" : h`<label><input type="checkbox" name="books" ${wantBooks ? "checked" : ""}> Baixar também os livros de abertura (13 MB), para os adversários variarem mais o começo das partidas</label>`}
     <div><button class="primary">Começar</button></div></form>`);
   const f = $("form"), values = () => Object.fromEntries(new FormData(f));
   f.oninput = () => { try { sessionStorage.setItem(key, JSON.stringify(values())); } catch { /* sem rascunho */ } };
   f.elements.lang.onchange = guard(async e => { const next = e.target.value; await saveLang(next); setLang(next); });
   f.onsubmit = guard(async e => {
     e.preventDefault();
-    await api("/setup", values());
+    const { books, ...answers } = values();
+    await api("/setup", answers);
+    if (books) await api("/books/download", { names: (await api("/books")).store.map(b => b.name) });
     try { sessionStorage.removeItem(key); } catch { /* nada a limpar */ }
     await showUser();
-    if (!(await api("/books")).books.length) { location.hash = "#/livros"; return; }
+    if (books) { location.hash = "#/livros"; return; }
     await home();
     scrollTo(0, 0);
   });
@@ -1064,7 +1106,7 @@ class Screen {
     if (this.note) return this.speech(h`${tag(this.note.code)} ${this.note.label}`, this.note.text);
     if (this.reading) {
       const r = this.reading, list = (items, cls) => h`<ul class="pc-list">${items.map(t => h`<li class="${cls}">${t}</li>`)}</ul>`;
-      const calm = !r.pros.length && !r.cons.length && !r.threat ? "Nada se destaca ainda. Desenvolva as peças e proteja o rei." : "";
+      const calm = r.plan && !r.pros.length && !r.cons.length && !r.threat ? "Nada se destaca ainda. Desenvolva as peças e proteja o rei." : "";
       return this.speech(r.verdict, calm, h`${r.pros.length ? h`<strong class="small">Vantagens${r.of}</strong>${list(r.pros, "pro")}` : ""}${r.cons.length ? h`<strong class="small">Problemas${r.of}</strong>${list(r.cons, "con")}` : ""}
         ${r.threat ? h`<p style="margin-top:8px">${r.threat}</p>` : ""}${r.plan ? h`<p style="margin-top:8px">${r.plan}</p><p class="muted small">Sequência: ${r.line.join(" ")}</p>` : ""}`);
     }

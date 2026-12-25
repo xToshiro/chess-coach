@@ -182,10 +182,14 @@ class PolyglotManager:
 
     def add(self, name: str, data: bytes) -> bool:
         """Guarda um livro novo e passa a usá-lo. Falso se não for um livro Polyglot."""
-        # Lances de 16 bytes, em ordem de posição.
-        keys = [data[i:i + 8] for i in range(0, len(data), 16)]
-        if not data or len(data) % 16 or keys != sorted(keys):
+        # Lances de 16 bytes, em ordem de posição. Livros conhecidos têm um ou outro fora
+        # do lugar (o rodent.bin tem um), então poucos são aceitos e postos em ordem.
+        rows = [data[i:i + 16] for i in range(0, len(data), 16)]
+        astray = sum(a[:8] > b[:8] for a, b in zip(rows, rows[1:]))
+        if not data or len(data) % 16 or astray > len(rows) // 1000:
             return False
+        if astray:
+            data = b"".join(sorted(rows, key=lambda row: row[:8]))
         self.book_dir.mkdir(parents=True, exist_ok=True)
         partial = self.book_dir / "novo.tmp"
         partial.write_bytes(data)

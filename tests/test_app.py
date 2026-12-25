@@ -21,7 +21,7 @@ import chess.polyglot  # noqa: E402
 from fastapi import HTTPException  # noqa: E402
 
 import iniciar  # noqa: E402
-from app import books, coach, content, engine, explorer, installer, lan, lessons, online, rating, rivals, server as srv, store  # noqa: E402
+from app import books, bookstore, coach, content, engine, explorer, installer, lan, lessons, online, rating, rivals, server as srv, store, updates  # noqa: E402
 from scripts import tactics, texts  # noqa: E402
 from tests import check_colors  # noqa: E402
 
@@ -429,6 +429,39 @@ class OnlineTest(unittest.TestCase):
             srv.api_import(srv.ImportRequest(site="lichess", **{k: v for k, v in game.items() if k != "session"}))
 
 
+class UpdateTest(unittest.TestCase):
+    def ask(self, answer, current="2.9.0", now=True, exe=False):
+        res = mock.MagicMock()
+        res.__enter__.return_value.read.return_value = json.dumps(answer).encode()
+        with mock.patch.object(installer, "open_url", return_value=res) as self.get, mock.patch.object(updates, "FROZEN", exe):
+            return updates.check(current, now)
+
+    def setUp(self):
+        patch = mock.patch.object(updates, "_found", (0, None))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_newer_version(self):
+        for tag, newer in (("v2.10.0", True), ("v2.9.0", False), ("v2.8.9", False)):
+            got = self.ask({"tag_name": tag, "assets": []})
+            self.assertEqual((got["latest"], got["newer"]), (tag[1:], newer))
+        self.assertEqual(self.ask({}, now=False)["latest"], "2.8.9")  # não pergunta de novo
+        self.get.assert_not_called()
+
+    def test_exe_waits_for_the_file(self):
+        self.assertFalse(self.ask({"tag_name": "v3.0.0", "assets": []}, exe=True)["newer"])
+        self.assertTrue(self.ask({"tag_name": "v3.0.0", "assets": [{"name": "ChessCoach.exe"}]}, exe=True)["newer"])
+
+    def test_no_answer_is_not_an_update(self):
+        for answer in ({}, [], {"tag_name": "<b>9.9.9</b>", "assets": []}, {"message": "rate limit"}):
+            self.assertEqual((self.ask(answer)["latest"], self.ask(answer)["newer"]), (None, False))
+        with mock.patch.object(installer, "open_url", side_effect=OSError()):
+            self.assertFalse(updates.check("2.9.0", True)["newer"])
+
+    def test_version_of_the_program_is_a_number(self):
+        self.assertTrue(updates.number(srv.app.version))
+
+
 class FirstRunTest(unittest.TestCase):
     """A primeira abertura, quando ainda faltam o Stockfish e os livros."""
 
@@ -458,7 +491,8 @@ class FirstRunTest(unittest.TestCase):
 
     def test_books(self):
         with urllib.request.urlopen(self.url + "api/books") as res:
-            self.assertEqual(json.loads(res.read()), {"books": [], "folder": str(self.dir / "polyglot")})
+            got = json.loads(res.read())
+        self.assertEqual((got["books"], got["folder"]), ([], str(self.dir / "polyglot")))
         for name, data, kind, code in (("a.txt", self.book("e2e4"), None, 400), ("../a.bin", self.book("e2e4"), None, 400),
                                        ("a.bin", b"<html>", None, 400), ("a.bin", b"", None, 400),
                                        ("a.bin", self.book("e2e4"), "text/plain", 415)):
@@ -484,6 +518,41 @@ class FirstRunTest(unittest.TestCase):
                 self.assertEqual(e.code, 503)
             self.assertFalse(engine.EngineManager().works())
             self.assertEqual(create(kind="puzzles")["kind"], "puzzles")  # o resto continua funcionando
+
+    def test_book_with_a_stray_move_is_sorted(self):
+        rows = [i.to_bytes(8, "big") + bytes(8) for i in range(2000)]
+        rows[5], rows[1500] = rows[1500], rows[5]
+        self.assertFalse(srv.polyglot_mgr.add("ruim.bin", b"".join(rows[:100])))
+        rows = [i.to_bytes(8, "big") + bytes(8) for i in range(2000)]
+        rows.append(rows.pop(700))
+        self.assertTrue(srv.polyglot_mgr.add("quase.bin", b"".join(rows)))
+        self.assertEqual((self.dir / "polyglot" / "quase.bin").read_bytes(), b"".join(sorted(rows)))
+
+    def test_books_are_downloaded_from_the_page(self):
+        files = {"gm2001.bin": self.book("e2e4"), "rodent.bin": b"trocado", "komodo.bin": self.book("d2d4")}
+        catalog = [{**b, "sha256": hashlib.sha256(self.book("d2d4") if b["name"] == "rodent.bin" else files[b["name"]]).hexdigest()}
+                   for b in bookstore.CATALOG]
+
+        def open_url(url):
+            res = mock.MagicMock(headers={})
+            res.__enter__.return_value = res
+            res.read = io.BytesIO(files[url.rsplit("/", 1)[1]]).read
+            return res
+
+        store_, shelf = bookstore.Bookstore(), srv.polyglot_mgr
+        with mock.patch.object(bookstore, "CATALOG", catalog), mock.patch.object(installer, "open_url", open_url):
+            store_.run(catalog, shelf)
+            view = {b["name"]: b for b in store_.view(shelf)}
+            self.assertEqual([view[n]["installed"] for n in files], [True, False, True])
+            self.assertEqual(view["rodent.bin"]["error"], bookstore.ERRORS["corrupt"])
+            self.assertEqual(shelf.pick(chess.Board()), "d2d4")  # o último baixado fica em uso
+            with mock.patch.object(bookstore.threading, "Thread") as thread:
+                store_.start(["gm2001.bin", "rodent.bin", "outro.bin"], shelf)
+            self.assertEqual([b["name"] for b in thread.call_args.kwargs["args"][0]], ["rodent.bin"])
+            self.assertEqual(store_.state["rodent.bin"]["status"], "waiting")
+        with mock.patch.object(installer, "open_url", side_effect=OSError()):
+            store_.run(catalog[1:2], shelf)
+        self.assertEqual(store_.state["rodent.bin"]["error"], bookstore.ERRORS["network"])
 
     def test_engine_download(self):
         def run(works, download):

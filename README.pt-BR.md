@@ -138,17 +138,26 @@ Tudo fica em arquivos no seu computador, sem banco de dados para instalar. A ver
 
 A precisão e a classificação dos lances são estimativas próprias, baseadas na avaliação do Stockfish. Elas não equivalem às notas de outros sites. O rating usa o sistema Glicko, um por modalidade, é uma estimativa deste programa e não equivale ao de sites ou da FIDE. O rating de cada adversário é a faixa que ele representa. De propósito, eles jogam cerca de 100 a 250 pontos acima dela (`scripts/measure_bots.py`), então o seu rating aqui tende a ficar abaixo do que você teria em outro lugar.
 
+## Atualizar
+
+Ao abrir, o programa pergunta ao GitHub qual é a última versão e avisa no **Início** se houver uma mais nova. Em **Sobre**, dá para procurar na hora. Nenhum dado seu é enviado, e nada é baixado sozinho.
+
+- **Com o `.exe`:** baixe o novo, feche o programa e coloque o arquivo no lugar do antigo.
+- **Pelo código:** use `git pull`, ou baixe o ZIP de novo e copie sua pasta `games/` para a nova.
+
+Suas partidas continuam salvas.
+
 ## Livros de abertura (opcional)
 
 O programa funciona sem eles. Com um livro no formato Polyglot (`.bin`), os adversários variam mais as aberturas e a análise mostra os lances mais jogados.
 
-1. Na tela **Início**, clique em **Livros de abertura**. Na primeira vez, essa página aparece logo depois da configuração inicial.
-2. Baixe um livro pelos links da página, que levam a um [repositório de terceiros](https://github.com/michaeldv/donna_opening_books), ou use outro que você já tenha. Confira a licença de cada um.
-3. Clique em **Escolher arquivo**. O livro já passa a valer, e você pode trocar entre os que tiver.
+A configuração inicial já oferece baixar três livros (13 MB no total) de um [repositório de terceiros](https://github.com/michaeldv/donna_opening_books). Desmarque a opção se não quiser.
+
+Depois, em **Início** > **Livros de abertura**, você pode baixar os que faltarem, trocar o livro em uso ou clicar em **Escolher arquivo** para usar outro que já tenha.
 
 Também dá para copiar o arquivo para a pasta mostrada na página (`books/polyglot/` no projeto, ou `.chess-coach\books\polyglot` na sua pasta de usuário com o `.exe`).
 
-Esses arquivos não acompanham o projeto porque a licença deles não foi confirmada.
+Esses arquivos não acompanham o projeto porque a licença deles não foi confirmada: o programa só os busca na página de origem quando você pede.
 
 ## Desenvolvimento
 

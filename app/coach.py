@@ -172,7 +172,7 @@ def judge(
         mate_before and 0 < mate_before <= 3 and not delivered and not (mate_after and mate_after > 0)
     )
 
-    if in_book and loss < 5:
+    if in_book and loss < 5 and not delivered:
         code = "book"
     elif move == best or delivered:
         code = "best"

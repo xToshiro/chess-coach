@@ -138,17 +138,26 @@ Everything is stored in files on your computer, with no database to install. The
 
 Accuracy and move labels are this program's own estimates, based on Stockfish's evaluation. Ratings use the Glicko system, one per game type, and are not equivalent to FIDE or website ratings. Each opponent's rating is the range it represents. On purpose, they play about 100 to 250 points above it (`scripts/measure_bots.py`), so your rating here tends to be lower than it would be elsewhere.
 
+## Updating
+
+When it opens, the program asks GitHub for the latest version and tells you on the home page if there is a newer one. You can also check at any time in **About**. None of your data is sent, and nothing is downloaded on its own.
+
+- **With the `.exe`:** download the new one, close the program and replace the old file.
+- **From the source code:** use `git pull`, or download the ZIP again and copy your `games/` folder to the new one.
+
+Your games stay saved.
+
 ## Opening books (optional)
 
 The program works without them. With a Polyglot (`.bin`) book, opponents vary their openings more and the analysis shows the most played moves.
 
-1. On the home page, click **Opening books**. The first time, this page appears right after the initial setup.
-2. Download a book from the links on the page, which lead to a [third-party repository](https://github.com/michaeldv/donna_opening_books), or use one you already have. Check each one's license.
-3. Click **Choose file**. The book is used right away, and you can switch between the ones you have.
+The initial setup offers to download three books (13 MB in total) from a [third-party repository](https://github.com/michaeldv/donna_opening_books). Uncheck the option if you don't want them.
+
+Later, on the home page, under **Opening books**, you can download the missing ones, switch the book in use or click **Choose file** to use another one you already have.
 
 You can also copy the file to the folder shown on the page (`books/polyglot/` in the project, or `.chess-coach\books\polyglot` in your user folder with the `.exe`).
 
-These files are not included because their license has not been confirmed.
+These files are not included because their license has not been confirmed: the program only fetches them from the original page when you ask.
 
 ## Development
 

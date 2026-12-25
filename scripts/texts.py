@@ -112,15 +112,15 @@ def js_texts() -> Set[str]:
 
 def server_texts() -> Set[str]:
     """Conteúdo do curso e avisos do servidor sem partes variáveis."""
-    from app import coach, content, explorer, installer, lessons, online, progress, rating, rivals, server
+    from app import bookstore, coach, content, explorer, installer, lessons, online, progress, rating, rivals, server
 
     found: Set[str] = set()
-    for item in [*content.BOTS, *content.TIMES, *content.PROFILES.values(), *content.AIMS.values(), *content.OPENINGS, *content.ENDGAMES,
+    for item in [*bookstore.CATALOG, *content.BOTS, *content.TIMES, *content.PROFILES.values(), *content.AIMS.values(), *content.OPENINGS, *content.ENDGAMES,
                  *lessons.LESSONS, *(s for x in lessons.LESSONS for s in x["steps"])]:
         found.update(item[k] for k in ("group", "name", "tag", "about", "idea", "text", "hint", "done") if k in item)
-    found -= {b["name"] for b in content.BOTS} | {e["group"] for e in content.ENDGAMES}
+    found -= {b["name"] for b in [*content.BOTS, *bookstore.CATALOG]} | {e["group"] for e in content.ENDGAMES}
     for table in (coach.LABELS, online.REASONS, online.SPEEDS, progress.THEME_NAMES, progress.PHASE_NAMES, progress.MOTIFS,
-                  rating.CATEGORIES, server.THEMES, installer.ERRORS, rivals.ERRORS):
+                  rating.CATEGORIES, server.THEMES, installer.ERRORS, rivals.ERRORS, bookstore.ERRORS):
         found.update(table.values())
     for name, about in server.PUZZLE_TYPES.values():
         found.update((name, about))
