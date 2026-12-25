@@ -13,6 +13,8 @@ a = Analysis(
     pathex=[ROOT],
     datas=[(os.path.join(ROOT, d), d) for d in ("app/static", "app/data", "books/eco")],
     hiddenimports=collect_submodules("uvicorn"),
+    # Instaladores do Python: só servem a quem roda pelo código, e baixar programas levanta suspeita.
+    excludes=["pip", "setuptools", "pkg_resources", "_distutils_hack", "ensurepip", "venv"],
 )
 pyz = PYZ(a.pure)
 look = dict(
