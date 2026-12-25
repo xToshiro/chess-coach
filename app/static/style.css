@@ -135,6 +135,10 @@ main:focus { outline: none; }
 .user h2 { overflow-wrap: anywhere; }
 .choices.pieces { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 .choices.pieces .choice { padding: 6px; justify-content: center; }
+.setup .narrow { max-width: 420px; display: grid; gap: 14px; }
+.about-page { max-width: 760px; }
+.about-page .panel { display: grid; gap: 10px; }
+.about-page ul { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
 .goals { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .week { display: grid; gap: 6px; margin-top: 16px; }
 .looks { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; border: 0; margin: 0; padding: 0; }
@@ -367,7 +371,7 @@ body.guest { grid-template-columns: minmax(0, 1fr); }
   body.guest { padding-bottom: 0; }
   body { grid-template-columns: minmax(0, 1fr); padding-bottom: 60px; }
   #nav { position: fixed; inset: auto 0 0; top: auto; height: 60px; flex-direction: row; padding: 0; z-index: 20; justify-content: space-around; }
-  #nav .brand, #nav .look, #nav .who, .nav-toggle { display: none; }
+  #nav .brand, #nav .look, #nav .who, #nav .about, .nav-toggle { display: none; }
   #nav a { flex-direction: column; gap: 0; padding: 5px 2px; font-size: 9.5px; letter-spacing: -.2px; flex: 1 1 0; min-width: 0; overflow: hidden; }
   #nav a img, #nav a svg { width: 24px; height: 24px; }
   .page { padding: 18px 14px 40px; }

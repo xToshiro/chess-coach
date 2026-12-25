@@ -1,6 +1,7 @@
 """Testes da API com o Stockfish real. Uso: python -m unittest -v"""
 import json
 import os
+import re
 import tempfile
 import unittest
 import urllib.error
@@ -13,8 +14,9 @@ os.environ["CHESS_COACH_DATA"] = tempfile.mkdtemp()
 import chess  # noqa: E402
 from fastapi import HTTPException  # noqa: E402
 
+import iniciar  # noqa: E402
 from app import coach, content, lan, online, rating, server as srv, store  # noqa: E402
-from scripts import tactics  # noqa: E402
+from scripts import tactics, texts  # noqa: E402
 from tests import check_colors  # noqa: E402
 
 
@@ -421,6 +423,40 @@ class OnlineTest(unittest.TestCase):
             srv.api_import(srv.ImportRequest(site="lichess", **{k: v for k, v in game.items() if k != "session"}))
 
 
+class LanguageTest(unittest.TestCase):
+    LANGS = ("en", "es", "fr", "de")
+
+    def test_every_text_is_translated(self):
+        wanted = texts.js_texts() | texts.server_texts()
+        self.assertGreater(len(wanted), 700)  # o leitor de textos continua achando tudo
+        for lang in self.LANGS:
+            self.assertEqual(sorted(wanted - set(texts.catalog(lang))), [], lang)
+
+    def test_catalogs_agree(self):
+        def gaps(text):
+            return sorted(re.sub(r":\w+", "", g) for g in re.findall(r"\{[^}]+\}", text))
+
+        keys = {lang: {k for k in texts.catalog(lang) if "|" not in k} for lang in self.LANGS}
+        for lang in self.LANGS:
+            self.assertEqual(keys[lang] ^ keys["en"], set(), lang)
+            for source, translated in texts.catalog(lang).items():
+                self.assertTrue(translated.strip(), source)
+                if "|" not in source:
+                    self.assertEqual(gaps(source), gaps(translated), f"{lang}: {source}")
+
+    def test_opening_names(self):
+        for lang, name in (("en", "Sicilian Defense"), ("es", "Defensa Siciliana"),
+                           ("fr", "Défense sicilienne"), ("de", "Sizilianische Verteidigung")):
+            self.assertEqual(srv.eco_db.names(lang)["Defesa Siciliana"], name)
+
+    def test_launcher_texts(self):
+        source = (texts.ROOT / "iniciar.py").read_text(encoding="utf-8")
+        used = {"".join(re.findall(r'"([^"]*)"', m)) for m in re.findall(r'say\(((?:"[^"]*"\s*)+)', source)}
+        self.assertEqual(used, set(iniciar.TEXTS))
+        for text, others in iniciar.TEXTS.items():
+            self.assertEqual({t.count("{}") for t in others}, {text.count("{}")}, text)
+
+
 class OpeningReviewTest(unittest.TestCase):
     def drill(self, ref, day, errors=0, guided=False):
         return {"kind": "opening", "status": "finished", "ref": ref, "guided": guided, "errors": errors, "finished_at": day + "T10:00:00"}
@@ -552,6 +588,38 @@ class UsersTest(unittest.TestCase):
         users = {u["id"]: u for u in self.call("users")[1]["users"]}
         self.assertEqual((users[bia]["name"], users[bia]["theme"], users[bia]["board"]), ("Bia Lima", "claro", "madeira"))
         self.assertNotIn("theme", users[store.FIRST_USER])
+
+    def test_about(self):
+        self.assertEqual(self.call("about")[1]["version"], srv.app.version)
+
+    def test_first_setup(self):
+        first = {"name": "Bia", "piece": "Q", "profile": "iniciante", "aim": "tatica", "lang": "es"}
+        for wrong in ({"name": "  "}, {"piece": "x"}, {"profile": "x"}, {"aim": "x"}, {"lang": "x"}):
+            self.assertIn(self.call("setup", {**first, **wrong})[0], (400, 422))
+        self.assertEqual(self.call("users")[1]["users"][0]["name"], "Jogador")  # um pedido errado não muda nada
+        bia = self.call("users", {"name": "Ana"})[1]["id"]
+        self.assertEqual(self.call("setup", first, bia)[0], 200)
+        home = self.call("home", user=bia)[1]
+        self.assertEqual((home["user"]["name"], home["user"]["piece"], home["user"]["lang"]), ("Bia", "Q", "es"))
+        self.assertEqual((home["profile"], home["stats"]["goals"]), ("iniciante", content.AIMS["tatica"]["goals"]))
+
+    def test_aims_say_their_goals(self):
+        for aim in content.AIMS.values():
+            shown = sorted(int(n) for n in re.findall(r"\d+", aim["about"]))
+            goals = {k: v for k, v in aim["goals"].items() if v and (k != "days" or "semana" in aim["about"])}
+            self.assertEqual(shown, sorted(goals.values()), aim["name"])
+            srv.GoalsRequest(**aim["goals"])
+
+    def test_language(self):
+        self.call("profile", {"profile": "casual"})
+        self.assertEqual(self.call("users")[1]["lang"], "pt")  # treinava antes de haver idiomas
+        bia = self.call("users", {"name": "Bia"})[1]["id"]
+        self.assertIsNone(self.call("users", user=bia)[1]["lang"])  # a tela escolhe pelo navegador
+        self.call("look", {"theme": "claro", "board": "madeira", "lang": "fr"}, bia)
+        self.call("profile", {"profile": "casual"}, bia)
+        self.call("look", {"theme": "indigo", "board": "azul"}, bia)  # sem idioma, mantém o escolhido
+        self.assertEqual(self.call("users", user=bia)[1]["lang"], "fr")
+        self.assertEqual(self.call("openings/es")[1]["Defesa Siciliana"], "Defensa Siciliana")
 
     def test_delete_keeps_the_other_users(self):
         self.assertEqual(self.call(f"users/{store.FIRST_USER}", method="DELETE")[0], 409)

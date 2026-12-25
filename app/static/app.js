@@ -1,5 +1,6 @@
 import { Board, parseFen, pieceUrl } from "./board.js";
-import { $, clockTag, COLOR, evalBar, fig, figs, h, main, material, moveSound, num, other, prefs, put, sound, tickClocks, toast, turnOf, wait } from "./ui.js";
+import { day, LANGS, lang, list, locale, low, num, setLang, tr, tx } from "./i18n.js";
+import { $, asIs, clockTag, COLOR, evalBar, fig, figs, h, main, material, moveSound, other, prefs, put, sound, tickClocks, toast, turnOf, wait } from "./ui.js";
 
 const dialog = document.getElementById("dialog");
 const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -38,22 +39,24 @@ function mini(fen, color = "white") {
 const BOT_PIECE = " PPNNBRRKQQ";
 const botImg = (id, color = "white") => pieceUrl(color[0] + (BOT_PIECE[id] || "K"));
 const tag = code => h`<span class="tag ${code}" title="${LABELS[code]}">${TAGS[code]}</span>`;
-const when = iso => new Date(iso).toLocaleDateString("pt-BR", { day: "numeric", month: "short" }) + ", " + iso.slice(11, 16);
+const when = iso => new Date(iso).toLocaleDateString(locale, { day: "numeric", month: "short" }) + ", " + iso.slice(11, 16);
 
-const labelled = s => [s.versus ? "Versus" : "", s.label].filter(Boolean).join(", ");
+const labelled = s => list([s.versus ? "Versus" : "", ...(s.label || "").split(", ")].filter(Boolean));
+// Resultado para quem joga de `color`.
+const outcome = (winner, color, reason) => (winner === null ? tr("Empate") : winner === color ? tx`Vitória por ${reason}` : tx`Derrota por ${reason}`);
 
 function status(s) {
-  if (s.rush) return `${s.solved} ${s.solved === 1 ? "acerto" : "acertos"}` + (s.status === "active" ? ", em andamento" : "");
-  if (s.kind === "puzzles") return `${s.solved} de ${s.total} certos de primeira` + (s.status === "active" ? ", em andamento" : "");
-  if (s.status === "active") return s.kind === "analysis" ? `${s.plies} lances` : "Em andamento";
-  if (s.kind === "opening") return "Linha concluída";
-  if (s.kind === "endgame") return s.success ? "Objetivo cumprido" : "Não deu desta vez";
-  return s.outcome.winner === null ? "Empate" : (s.outcome.winner === s.color ? "Vitória" : "Derrota") + ` por ${s.outcome.reason}`;
+  if (s.rush) return (s.solved === 1 ? tr("1 acerto") : tx`${s.solved} acertos`) + (s.status === "active" ? tr(", em andamento") : "");
+  if (s.kind === "puzzles") return tx`${s.solved} de ${s.total} certos de primeira` + (s.status === "active" ? tr(", em andamento") : "");
+  if (s.status === "active") return s.kind === "analysis" ? tx`${s.plies} lances` : tr("Em andamento");
+  if (s.kind === "opening") return tr("Linha concluída");
+  if (s.kind === "endgame") return tr(s.success ? "Objetivo cumprido" : "Não deu desta vez");
+  return outcome(s.outcome.winner, s.color, s.outcome.reason);
 }
 // "hoje", "amanhã" ou "em 7 dias", para uma data como 2026-01-31.
-const inDays = day => { const n = Math.round((new Date(day + "T12:00") - new Date(new Date().toLocaleDateString("sv") + "T12:00")) / 864e5); return n <= 0 ? "hoje" : n === 1 ? "amanhã" : `em ${n} dias`; };
+const inDays = day => { const n = Math.round((new Date(day + "T12:00") - new Date(new Date().toLocaleDateString("sv") + "T12:00")) / 864e5); return n <= 0 ? tr("hoje") : n === 1 ? tr("amanhã") : tx`em ${n} dias`; };
 const sessionRow = s => h`<div class="session">${mini(s.fen, s.view)}
-  <div><a href="#/s/${s.id}">${s.title}</a><div class="muted small">${labelled(s) ? labelled(s) + ". " : ""}${status(s)}${s.accuracy != null ? `, precisão ${num(s.accuracy)}%` : ""}${s.checkpoints ? `, ${s.checkpoints} checkpoint${s.checkpoints > 1 ? "s" : ""}` : ""}</div></div>
+  <div><a href="#/s/${s.id}">${s.title}</a><div class="muted small">${labelled(s) ? labelled(s) + ". " : ""}${status(s)}${s.accuracy != null ? tx`, precisão ${num(s.accuracy)}%` : ""}${s.checkpoints ? s.checkpoints > 1 ? tx`, ${s.checkpoints} checkpoints` : ", 1 checkpoint" : ""}</div></div>
   <span class="muted small when">${when(s.updated_at)}</span>
   <button class="quiet" data-delete="${s.id}" data-versus="${s.versus && s.status === "active" && s.plies > 1 ? 1 : ""}" aria-label="Excluir ${s.title}">Excluir</button></div>`;
 
@@ -78,9 +81,9 @@ const ask = (title, text, ok) => form(title, h`<p>${text}</p>`, ok);
 const colorPicker = (value, random = true) => h`<fieldset class="choices compact"><legend>Você joga de</legend>
   ${[["white", "Brancas", ["wK"]], ...(random ? [["random", "Sorteio", ["wK", "bK"]]] : []), ["black", "Pretas", ["bK"]]].map(([v, n, p]) =>
     h`<label class="choice"><input type="radio" name="color" value="${v}" ${v === value ? "checked" : ""}>${p.map(c => h`<img src="${pieceUrl(c)}" alt="">`)}<span>${n}</span></label>`)}</fieldset>`;
-const timeSelect = (times, value) => h`<label>Ritmo<select name="time">${times.map(t => h`<option value="${t.id}" ${t.id === value ? "selected" : ""}>${t.id === "none" ? t.name : `${t.name}: ${t.about}`}</option>`)}</select></label>`;
+const timeSelect = (times, value) => h`<label>Ritmo<select name="time">${times.map(t => h`<option value="${t.id}" ${t.id === value ? "selected" : ""}>${t.id === "none" ? t.name : `${tr(t.name)}: ${tr(t.about)}`}</option>`)}</select></label>`;
 const variantBox = on => h`<label><input type="checkbox" name="chess960" ${on ? "checked" : ""}> Chess960: as peças da primeira fileira começam sorteadas</label>`;
-const botSelect = (bots, value) => h`<label>Adversário<select name="bot">${bots.map(b => h`<option value="${b.id}" ${b.id === value ? "selected" : ""}>${b.name}, ${b.tag.toLowerCase()} (${b.rating})</option>`)}</select></label>`;
+const botSelect = (bots, value) => h`<label>Adversário<select name="bot">${bots.map(b => h`<option value="${b.id}" ${b.id === value ? "selected" : ""}>${b.name}, ${low(b.tag)} (${b.rating})</option>`)}</select></label>`;
 
 const start = guard(async body => { const s = await api("/sessions", body); location.hash = "#/s/" + s.id; });
 
@@ -94,21 +97,23 @@ async function showUser() {
   const d = await api("/users"), who = document.querySelector("#nav .who");
   me = d.users.find(u => u.id === d.current) || null;
   who.hidden = !me;
-  if (me) Look.apply(me); // cada usuário tem a sua aparência
-  if (me) put(who, h`<img src="${pieceUrl("w" + me.piece)}" alt=""><span>${me.name}</span>`);
+  if (me) Look.apply(me); // cada usuário tem a sua aparência e o seu idioma
+  if (d.lang) setLang(d.lang);
+  if (me) put(who, h`<img src="${pieceUrl("w" + me.piece)}" alt=""><span>${asIs(me.name)}</span>`);
   return d;
 }
 
 const PIECE_NAMES = { K: "Rei", Q: "Dama", R: "Torre", B: "Bispo", N: "Cavalo", P: "Peão" };
-const userForm = (title, u, ok) => form(title, h`<label>Nome<input type="text" name="name" maxlength="24" value="${u.name}" required></label>
+const userFields = u => h`<label>Nome<input type="text" name="name" maxlength="24" value="${u.name}" required></label>
   <fieldset class="choices pieces"><legend>Avatar</legend>${Object.entries(PIECE_NAMES).map(([p, n]) =>
-    h`<label class="choice"><input type="radio" name="piece" value="${p}" aria-label="${n}" ${p === u.piece ? "checked" : ""}><img src="${pieceUrl("w" + p)}" alt=""></label>`)}</fieldset>`, ok);
+    h`<label class="choice"><input type="radio" name="piece" value="${p}" aria-label="${n}" ${p === u.piece ? "checked" : ""}><img src="${pieceUrl("w" + p)}" alt=""></label>`)}</fieldset>`;
+const userForm = (title, u, ok) => form(title, userFields(u), ok);
 
 async function usersPage() {
   const d = await showUser(), refresh = guard(usersPage);
   const enter = async () => { switched.postMessage(1); await showUser(); location.hash = "#/"; };
   put(main, h`<div class="page"><header class="row between"><div><h1>${me ? "Usuários" : "Quem vai treinar?"}</h1><p class="muted">Cada um tem suas partidas, seu nível, seu rating e suas metas.</p></div><button class="primary" id="new">Novo usuário</button></header>
-    <div class="list" style="gap:8px">${d.users.map(u => h`<article class="panel user"><img src="${pieceUrl("w" + u.piece)}" alt=""><div><h2>${u.name}</h2>${u.id === d.current ? h`<p class="your-turn">Treinando agora</p>` : ""}</div>
+    <div class="list" style="gap:8px">${d.users.map(u => h`<article class="panel user"><img src="${pieceUrl("w" + u.piece)}" alt=""><div><h2>${asIs(u.name)}</h2>${u.id === d.current ? h`<p class="your-turn">Treinando agora</p>` : ""}</div>
       <div class="row">${u.id === d.current ? "" : h`<button class="primary" data-enter="${u.id}">Entrar</button>`}<button data-edit="${u.id}">Editar</button>${d.users.length > 1 ? h`<button class="quiet" data-remove="${u.id}">Excluir</button>` : ""}</div></article>`)}</div>
     <p class="muted small">Os usuários organizam o treino de quem divide este computador. Não há senha.</p></div>`);
   const user = id => d.users.find(u => u.id === id);
@@ -123,12 +128,15 @@ async function usersPage() {
   }));
   main.querySelectorAll("[data-remove]").forEach(b => b.onclick = guard(async () => {
     const u = user(b.dataset.remove);
-    if (!await ask(`Excluir ${u.name}?`, "Todas as partidas, o rating e o progresso desse usuário são apagados. Não dá para recuperar.", "Excluir tudo")) return;
+    if (!await ask(tx`Excluir ${u.name}?`, "Todas as partidas, o rating e o progresso desse usuário são apagados. Não dá para recuperar.", "Excluir tudo")) return;
     await api("/users/" + u.id, null, "DELETE");
     if (u.id === d.current) switched.postMessage(1);
     refresh();
   }));
 }
+
+const langSelect = () => h`<label>Idioma<select name="lang">${Object.entries(LANGS).map(([id, n]) => h`<option value="${id}" lang="${id}" ${id === lang ? "selected" : ""}>${asIs(n)}</option>`)}</select></label>`;
+const saveLang = next => api("/look", { ...Look.current(), lang: next });
 
 async function lookPage() {
   await showUser();
@@ -136,6 +144,7 @@ async function lookPage() {
   const radio = (name, id, label, view) => h`<label class="choice"><input type="radio" name="${name}" value="${id}" ${now[name] === id ? "checked" : ""}>${view}<strong>${label}</strong></label>`;
   const swatch = id => h`<span class="swatch" data-theme="${Look.resolve(id)}"><span>${fig("Nf3", "white")} ${fig("Qd5", "black")}</span><div>${tag("best")}${tag("mistake")}<span>${fig("Bb5", "white")}</span></div><b>Jogar</b></span>`;
   put(main, h`<form class="page"><header><h1>Aparência</h1><p class="muted">Vale na hora e fica guardada no seu usuário.</p></header>
+    <div style="max-width:420px">${langSelect()}</div>
     <fieldset class="looks"><legend>Tema</legend>${Object.entries(Look.THEMES).map(([id, n]) => radio("theme", id, n, swatch(id)))}</fieldset>
     <fieldset class="looks"><legend>Tabuleiro</legend>${Object.entries(Look.BOARDS).map(([id, n]) => radio("board", id, n, h`<span class="mini" data-board="${id}">${sample.map((p, i) =>
       h`<i class="${(i + (i >> 2)) % 2 ? "d" : ""}">${p ? h`<img src="${pieceUrl(p)}" alt="">` : ""}</i>`)}</span>`))}</fieldset></form>`);
@@ -143,7 +152,28 @@ async function lookPage() {
     const look = Object.fromEntries(new FormData(e.currentTarget));
     Look.apply(look);
     await api("/look", look);
+    setLang(look.lang);
   });
+}
+
+const REPO = "https://github.com/xToshiro/chess-coach";
+async function aboutPage() {
+  const { version } = await api("/about");
+  const link = (url, text) => h`<a href="${url}" target="_blank" rel="noopener">${text}</a>`;
+  put(main, h`<div class="page about-page"><header><h1>Sobre o Chess Coach</h1><p class="muted">Versão ${version}</p></header>
+    <section class="panel"><h2>Objetivo</h2><p>Reunir num só lugar o ciclo inteiro do treino: jogar, ver o que deu errado e por quê, e depois treinar exatamente aquilo.</p>
+      <p>Começou como um projeto pessoal, para treinar xadrez nas férias. É gratuito e de código aberto, para que qualquer pessoa possa usar.</p></section>
+    <section class="panel"><h2>Criador</h2><p>${asIs("Jairo Ivo")}, ${link("https://github.com/xToshiro", asIs("@xToshiro"))}</p></section>
+    <section class="panel"><h2>Repositório</h2><p>${link(REPO, asIs("github.com/xToshiro/chess-coach"))}</p>
+      <p>Achou um erro ou tem uma ideia? ${link(REPO + "/issues", "Conte no repositório")}</p></section>
+    <section class="panel"><h2>Traduções</h2><p>As traduções ainda estão em andamento e podem ter erros. Se quiser ajudar a melhorar, contribua no repositório. ${link(REPO + (lang === "pt" ? "/blob/main/README.pt-BR.md#traduções" : "#translations"), "Veja como contribuir")}</p></section>
+    <section class="panel"><h2>Licença</h2><p>${link(REPO + "/blob/main/LICENSE", asIs("GPL-3.0"))}</p>
+      <p>Você pode usar, estudar, modificar e compartilhar. Quem distribui uma versão modificada precisa manter a mesma licença e oferecer o código.</p></section>
+    <section class="panel"><h2>Seus dados</h2><p>Suas partidas e seu progresso ficam só neste computador.</p></section>
+    <section class="panel"><h2>Feito com</h2><ul>
+      <li>${link("https://stockfishchess.org/", asIs("Stockfish"))} (GPL-3.0)</li>
+      <li>${link("https://github.com/niklasf/python-chess", asIs("python-chess"))} (GPL-3.0), com as peças de Colin M.L. Burnett</li>
+      <li>${link("https://github.com/lichess-org/chess-openings", asIs("chess-openings"))}, do Lichess (CC0)</li></ul></section></div>`);
 }
 
 async function editGoals(g) {
@@ -161,19 +191,19 @@ async function home() {
   if (!d.profile) return welcome(d);
   const t = d.stats.today, st = d.stats, bot = d.bots.find(b => b.id === d.suggest.bot), op = d.openings.find(o => o.id === d.suggest.opening);
   const g = st.goals, met = k => t[k] >= g[k], all = met("puzzles") && met("openings") && met("games");
-  const count = (k, text) => (g[k] > 1 ? `${t[k]} de ${g[k]} hoje. ${text}` : text);
+  const count = (k, text) => (g[k] > 1 ? tx`${t[k]} de ${g[k]} hoje.` + " " + text : text);
   const step = (done, img, title, text, act, label) => h`<li class="${done ? "done" : ""}"><img src="${pieceUrl(img)}" alt="">
     <div><h3>${title}</h3><p class="muted small">${text}</p></div>
     <div class="row">${done ? h`<span class="done-mark">Feito</span>` : h`<button class="primary" data-act="${act}">${label}</button>`}</div></li>`;
   put(main, h`<div class="page">
-    <header>${d.user.name === "Jogador" ? "" : h`<p class="muted">Olá, ${d.user.name}</p>`}<h1>${all ? "Treino de hoje concluído" : "Treino de hoje"}</h1>
+    <header>${d.user.name === "Jogador" ? "" : h`<p class="muted">Olá, ${asIs(d.user.name)}</p>`}<h1>${all ? "Treino de hoje concluído" : "Treino de hoje"}</h1>
       <p class="muted">${all ? "Bom trabalho. Se quiser continuar, reveja sua última partida." : "Passos curtos, ajustados ao seu nível, às suas metas e aos seus erros."}</p></header>
     <div class="home-grid">
       <section>
         <ol class="plan panel">
-          ${!g.puzzles ? "" : step(met("puzzles"), "wQ", "Aquecer com problemas", `${t.puzzles} de ${g.puzzles} hoje` + (st.mistakes_due ? `. Você tem ${st.mistakes_due} ${st.mistakes_due > 1 ? "erros seus" : "erro seu"} para rever.` : ""), "puzzles", "Resolver")}
-          ${!g.openings ? "" : step(met("openings"), op.color[0] + "B", `${d.openings_due.length ? "Rever" : "Praticar"}: ${op.name}`, count("openings", `${d.openings_due.length ? (d.openings_due.length > 1 ? `${d.openings_due.length} aberturas para rever hoje. ` : "Hora de rever esta linha. ") : ""}Você joga de ${COLOR[op.color]}. ${op.idea}`), "opening", "Praticar")}
-          ${!g.games ? "" : step(met("games"), "wP", `Jogar contra ${bot.name}`, count("games", `${bot.tag}. ${bot.about} A cor é sorteada.`), "game", "Jogar")}
+          ${!g.puzzles ? "" : step(met("puzzles"), "wQ", "Aquecer com problemas", tx`${t.puzzles} de ${g.puzzles} hoje.` + (st.mistakes_due > 1 ? " " + tx`Você tem ${st.mistakes_due} erros seus para rever.` : st.mistakes_due ? " " + tr("Você tem 1 erro seu para rever.") : ""), "puzzles", "Resolver")}
+          ${!g.openings ? "" : step(met("openings"), op.color[0] + "B", d.openings_due.length ? tx`Rever: ${op.name}` : tx`Praticar: ${op.name}`, count("openings", [d.openings_due.length > 1 ? tx`${d.openings_due.length} aberturas para rever hoje.` : d.openings_due.length ? tr("Hora de rever esta linha.") : "", tx`Você joga de ${COLOR[op.color]}.`, tr(op.idea)].filter(Boolean).join(" ")), "opening", "Praticar")}
+          ${!g.games ? "" : step(met("games"), "wP", tx`Jogar contra ${bot.name}`, count("games", `${tr(bot.tag)}. ${tr(bot.about)} ${tr("A cor é sorteada.")}`), "game", "Jogar")}
         </ol>
         ${d.resume ? h`<h2>Continue de onde parou</h2><div class="list">${sessionRow(d.resume)}</div>` : ""}
       </section>
@@ -186,7 +216,7 @@ async function home() {
       <div class="week"><div class="row between"><span class="small muted">Meta da semana</span><span class="small">${st.week} de ${g.days} dias</span></div>
         <progress max="${g.days}" value="${Math.min(st.week, g.days)}" aria-label="Dias treinados nesta semana"></progress>
         <div class="row fill"><button id="goals">Mudar metas</button><a class="btn" href="#/usuarios">Trocar usuário</a></div>
-        <a class="small" href="#/aparencia">Mudar aparência</a></div>
+        <div class="row between small"><a href="#/aparencia">Mudar aparência</a><a href="#/sobre">Sobre o Chess Coach</a></div></div>
       <label class="small muted">Seu nível<select id="profile">${d.profiles.map(p => h`<option value="${p.id}" ${p.id === d.profile ? "selected" : ""}>${p.name}</option>`)}</select></label></section>
     </div>
     ${d.recent.length ? h`<section><div class="row between"><h2>Sessões recentes</h2><a href="#/historico">Ver todas</a></div><div class="list">${d.recent.map(sessionRow)}</div></section>` : ""}
@@ -202,10 +232,30 @@ async function home() {
   bindDelete(guard(home));
 }
 
+// Configuração inicial. Trocar o idioma recarrega a página, então o que já foi preenchido fica na aba.
 function welcome(d) {
-  put(main, h`<div class="page"><header><h1>Vamos montar seu treino</h1><p class="muted">Escolha o que mais combina com você. Dá para mudar depois.</p></header>
-    <div class="choices">${d.profiles.map((p, i) => h`<button class="choice" data-p="${p.id}"><img src="${pieceUrl(["wP", "wN", "wR", "wQ"][i])}" alt=""><span style="text-align:left"><strong>${p.name}</strong><span class="muted small">${p.about}</span></span></button>`)}</div></div>`);
-  main.querySelectorAll("[data-p]").forEach(b => b.onclick = guard(async () => { await api("/profile", { profile: b.dataset.p }); home(); }));
+  const key = "cc.setup." + d.user.id;
+  let draft = {};
+  try { draft = JSON.parse(sessionStorage.getItem(key)) || {}; } catch { /* começa vazio */ }
+  const now = { name: d.user.name === "Jogador" ? "" : d.user.name, piece: d.user.piece, aim: d.aims[0].id, ...draft };
+  const pick = (name, title, list, icons) => h`<fieldset class="choices"><legend>${title}</legend>${list.map((o, i) => h`<label class="choice"><input type="radio" name="${name}" value="${o.id}" ${o.id === now[name] ? "checked" : ""} required>
+    <img src="${pieceUrl(icons[i])}" alt=""><span><strong>${o.name}</strong><span class="muted small">${o.about}</span></span></label>`)}</fieldset>`;
+  put(main, h`<form class="page setup"><header><h1>Vamos montar seu treino</h1><p class="muted">Escolha o que mais combina com você. Dá para mudar depois.</p></header>
+    <div class="narrow">${langSelect()}${userFields(now)}</div>
+    ${pick("profile", "Seu nível", d.profiles, ["wP", "wN", "wR", "wQ"])}
+    ${pick("aim", "Seu objetivo", d.aims, ["wK", "wN", "wB", "wQ", "wP"])}
+    <div><button class="primary">Começar</button></div></form>`);
+  const f = $("form"), values = () => Object.fromEntries(new FormData(f));
+  f.oninput = () => { try { sessionStorage.setItem(key, JSON.stringify(values())); } catch { /* sem rascunho */ } };
+  f.elements.lang.onchange = guard(async e => { const next = e.target.value; await saveLang(next); setLang(next); });
+  f.onsubmit = guard(async e => {
+    e.preventDefault();
+    await api("/setup", values());
+    try { sessionStorage.removeItem(key); } catch { /* nada a limpar */ }
+    await showUser();
+    await home();
+    scrollTo(0, 0);
+  });
 }
 
 async function playPage() {
@@ -215,8 +265,8 @@ async function playPage() {
     <fieldset class="choices compact modes"><legend>Modo</legend>
       <label class="choice"><input type="radio" name="mode" value="coach" ${last.mode === "versus" ? "" : "checked"}><span><strong>Treinador</strong><span class="muted small">Com dicas, explicações e voltar lance. Não vale rating.</span></span></label>
       <label class="choice"><input type="radio" name="mode" value="versus" ${last.mode === "versus" ? "checked" : ""}><span><strong>Versus</strong><span class="muted small">Sem ajuda até o fim. Vale rating.</span></span></label></fieldset>
-    ${[...new Set(d.bots.map(b => b.group))].map((g, i) => h`<fieldset class="choices"><legend>${i ? g : `Adversários ${g.toLowerCase()}`}</legend>${d.bots.filter(b => b.group === g).map(b => h`<label class="choice"><input type="radio" name="bot" value="${b.id}" ${b.id === d.suggest.bot ? "checked" : ""}>
-      <img src="${botImg(b.id)}" alt=""><span><strong>${b.name}</strong><span class="small">${b.tag}${b.id === d.suggest.bot ? ", sugerido" : ""}</span><br><span class="muted small">${b.id === 8 ? "" : `Rating ${b.rating}. `}${b.about}</span></span></label>`)}</fieldset>`)}
+    ${[...new Set(d.bots.map(b => b.group))].map((g, i) => h`<fieldset class="choices"><legend>${i ? g : tx`Adversários ${low(g)}`}</legend>${d.bots.filter(b => b.group === g).map(b => h`<label class="choice"><input type="radio" name="bot" value="${b.id}" ${b.id === d.suggest.bot ? "checked" : ""}>
+      <img src="${botImg(b.id)}" alt=""><span><strong>${b.name}</strong><span class="small">${b.tag}${b.id === d.suggest.bot ? ", sugerido" : ""}</span><br><span class="muted small">${b.id === 8 ? "" : tx`Rating ${b.rating}. `}${b.about}</span></span></label>`)}</fieldset>`)}
     <fieldset class="choices times"><legend>Ritmo</legend>${d.times.map(t => h`<label class="choice"><input type="radio" name="time" value="${t.id}" ${t.id === (last.time || "none") ? "checked" : ""}><span><strong>${t.name}</strong><span class="muted small">${t.about}</span></span></label>`)}</fieldset>
     ${variantBox(last.chess960)}
     ${colorPicker("random")}
@@ -253,8 +303,8 @@ async function puzzlesPage() {
   const types = [{ id: "", name: "Variado", about: "Mistura tudo, com até um terço dos seus próprios erros.", levels: all }, ...d.puzzle_types];
   put(main, h`<div class="page"><header><h1>Problemas</h1><p class="muted">Os que você erra voltam no dia seguinte. Os que acerta voltam cada vez mais espaçados.</p></header>
     <section class="panel"><h2>Contra o relógio</h2><p class="muted">Bom para treinar blitz. Resolva o máximo que puder antes de o tempo acabar. Começa fácil e vai subindo. Três erros encerram.</p>
-      <div class="row">${[180, 300].map(t => h`<button type="button" class="primary" data-rush="${t}">${t / 60} minutos${d.stats.rush[t] ? ` (recorde: ${d.stats.rush[t]})` : ""}</button>`)}</div></section>
-    <section class="panel"><h2>Meus erros</h2><p class="muted">${due ? `${due} ${due > 1 ? "posições das suas partidas prontas" : "posição das suas partidas pronta"} para rever.` : "Revise uma partida e os erros dela aparecem aqui como problemas."}</p>
+      <div class="row">${[180, 300].map(t => h`<button type="button" class="primary" data-rush="${t}">${t / 60} minutos${d.stats.rush[t] ? tx` (recorde: ${d.stats.rush[t]})` : ""}</button>`)}</div></section>
+    <section class="panel"><h2>Meus erros</h2><p class="muted">${due > 1 ? tx`${due} posições das suas partidas prontas para rever.` : due ? "1 posição das suas partidas pronta para rever." : "Revise uma partida e os erros dela aparecem aqui como problemas."}</p>
       <div><button class="primary" id="mine" ${due ? "" : "disabled"}>Rever meus erros</button></div></section>
     <form><fieldset class="choices"><legend>Tipo</legend>${types.map(t => h`<label class="choice"><input type="radio" name="theme" value="${t.id}" ${t.id ? "" : "checked"}><span><strong>${t.name}</strong><span class="muted small">${t.about}</span></span></label>`)}</fieldset>
       <br><fieldset class="choices"><legend>Nível</legend>${levels.map(([v, n, t]) => h`<label class="choice"><input type="radio" name="level" value="${v}" ${v === d.suggest.puzzle_level ? "checked" : ""}><span><strong>${n}</strong><span class="muted small">${t}</span></span></label>`)}</fieldset>
@@ -269,7 +319,7 @@ async function puzzlesPage() {
     const type = types.find(t => t.id === form.elements.theme.value);
     for (const r of radios) {
       r.disabled = +r.value > 0 && !type.levels[r.value];
-      r.closest(".choice").title = r.disabled ? "Não há problemas deste tipo neste nível" : "";
+      r.closest(".choice").title = r.disabled ? tr("Não há problemas deste tipo neste nível") : "";
     }
     // Ao trocar de tipo, começa por todos os níveis dele; no variado, pelo nível do usuário.
     if (e.target.name === "theme") radios.find(r => +r.value === (type.id ? 0 : wanted)).checked = true;
@@ -283,14 +333,14 @@ const plain = t => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCas
 async function openingsPage() {
   const d = await api("/home"), due = d.openings_due;
   const card = o => h`<article class="card" data-card="${o.id}"><div data-line="${o.id}"></div>
-    <div><h3>${o.name}</h3><p class="small muted">${LEVEL_NAMES[o.level]}${o.mastered ? ". Dominada" : o.drills ? `. Praticada ${o.drills}x` : ""}${o.due ? `. Rever ${inDays(o.due)}` : ""}</p><p class="small">${o.idea}</p>
+    <div><h3>${o.name}</h3><p class="small muted">${LEVEL_NAMES[o.level]}${o.mastered ? ". Dominada" : o.drills ? tx`. Praticada ${o.drills}x` : ""}${o.due ? tx`. Rever ${inDays(o.due)}` : ""}</p><p class="small">${o.idea}</p>
     <div class="row"><button class="${o.drills ? "" : "primary"}" data-o="${o.id}" data-g="1">Aprender</button><button class="${o.drills ? "primary" : ""}" data-o="${o.id}">Praticar</button></div></div></article>`;
   const group = (color, title) => h`<section data-group><h2>${title}</h2>${Object.entries(FAMILIES).map(([f, name]) => {
     const list = d.openings.filter(o => o.color === color && o.family === f).sort((a, b) => a.level - b.level);
     return list.length ? h`<section data-group><h3 class="muted">${name}</h3><div class="cards">${list.map(card)}</div></section>` : "";
   })}</section>`;
   put(main, h`<div class="page"><header><h1>Aberturas</h1><p class="muted">Aprender mostra cada lance. Praticar pede que você se lembre.</p></header>
-    ${d.openings.some(o => o.due) ? h`<section class="panel row between"><div><h2>Revisão de hoje</h2><p class="muted small">${due.length ? `${due.length > 1 ? `${due.length} linhas` : "1 linha"} para rever, começando pelas que você mais erra: ${due.slice(0, 3).map(id => d.openings.find(o => o.id === id).name).join(", ")}${due.length > 3 ? "..." : "."}` : `Tudo em dia. A próxima volta ${inDays(d.openings.map(o => o.due).filter(Boolean).sort()[0])}.`}</p></div>
+    ${d.openings.some(o => o.due) ? h`<section class="panel row between"><div><h2>Revisão de hoje</h2><p class="muted small">${due.length ? (due.length > 1 ? tx`${due.length} linhas para rever, começando pelas que você mais erra:` : tr("1 linha para rever:")) + ` ${list(due.slice(0, 3).map(id => d.openings.find(o => o.id === id).name))}${due.length > 3 ? "..." : "."}` : tx`Tudo em dia. A próxima volta ${inDays(d.openings.map(o => o.due).filter(Boolean).sort()[0])}.`}</p></div>
       <button class="primary" id="due" ${due.length ? "" : "disabled"}>Rever agora</button></section>` : ""}
     <div class="filters"><input type="text" id="find" aria-label="Buscar abertura" placeholder="Buscar pelo nome">
       <select id="side" aria-label="Cor"><option value="">Brancas e pretas</option><option value="white">De brancas</option><option value="black">De pretas</option></select>
@@ -303,7 +353,7 @@ async function openingsPage() {
     const text = plain($("#find").value.trim()), side = $("#side").value, level = +$("#level").value;
     let shown = 0;
     for (const o of d.openings) {
-      const ok = plain(o.name).includes(text) && (!side || o.color === side) && (!level || o.level === level);
+      const ok = plain(tr(o.name)).includes(text) && (!side || o.color === side) && (!level || o.level === level);
       $(`[data-card="${o.id}"]`).hidden = !ok; shown += ok;
     }
     main.querySelectorAll("[data-group]").forEach(g => { g.hidden = !g.querySelector("[data-card]:not([hidden])"); });
@@ -316,9 +366,9 @@ const ENDGAME_GROUPS = { mates: "Mates básicos", peoes: "Rei e peões", torres:
 async function endgamesPage() {
   const d = await api("/home"), done = d.endgames.filter(e => e.done).length;
   const card = e => h`<article class="card">${mini(e.fen, e.color)}<div><h3>${e.name}</h3>
-      <p class="small muted">${LEVEL_NAMES[e.level]}. ${e.goal === "win" ? "Vença" : "Empate"} jogando de ${COLOR[e.color]}${e.done ? ". Concluído" : ""}</p><p class="small">${e.idea}</p>
+      <p class="small muted">${LEVEL_NAMES[e.level]}. ${e.goal === "win" ? tx`Vença jogando de ${COLOR[e.color]}` : tx`Empate jogando de ${COLOR[e.color]}`}${e.done ? ". Concluído" : ""}</p><p class="small">${e.idea}</p>
       <div class="row"><button class="${e.done ? "" : "primary"}" data-e="${e.id}">${e.done ? "Jogar de novo" : "Jogar"}</button></div></div></article>`;
-  put(main, h`<div class="page"><header><h1>Finais</h1><p class="muted">Você joga contra o Stockfish em força máxima, sem margem para lances soltos. ${done ? `${done} de ${d.endgames.length} concluídos.` : ""}</p></header>
+  put(main, h`<div class="page"><header><h1>Finais</h1><p class="muted">Você joga contra o Stockfish em força máxima, sem margem para lances soltos. ${done ? tx`${done} de ${d.endgames.length} concluídos.` : ""}</p></header>
     ${Object.entries(ENDGAME_GROUPS).map(([g, name]) => h`<section><h2>${name}</h2><div class="cards">${d.endgames.filter(e => e.group === g).sort((a, b) => a.level - b.level).map(card)}</div></section>`)}</div>`);
   main.querySelectorAll("[data-e]").forEach(b => b.onclick = () => start({ kind: "endgame", ref: b.dataset.e }));
 }
@@ -345,7 +395,7 @@ async function analysisPage() {
     try {
       const games = await api("/online", { site, name });
       accounts[site] = name;
-      const result = g => g.winner === null ? "Empate" : (g.winner === g.color ? "Vitória" : "Derrota") + ` por ${g.reason}`;
+      const result = g => outcome(g.winner, g.color, g.reason);
       put(box, games.length ? h`<div class="list">${games.map((g, i) => h`<div class="session online"><div><strong>${g.white} x ${g.black}</strong><div class="muted small">${result(g)}. ${g.speed}, de ${COLOR[g.color]}</div></div>
         <span class="muted small when">${when(g.played_at)}</span><button type="button" class="${g.session ? "" : "primary"}" data-game="${i}">${g.session ? "Abrir" : "Importar"}</button></div>`)}</div>` : h`<p class="empty">Nenhuma partida encontrada para esse usuário.</p>`);
       box.querySelectorAll("[data-game]").forEach(b => b.onclick = guard(async () => {
@@ -373,7 +423,7 @@ async function historyPage(filter = "") {
 async function progressPage() {
   const p = await api("/progress"), today = new Date().toLocaleDateString("sv");
   const bars = (rows, unit) => { const max = unit ? 100 : Math.max(...rows.map(r => r.count)); return h`<div class="bars">${rows.map(r => { const v = unit ? r.value : r.count;
-    return h`<span>${r.name}</span><span class="track" title="${r.name}: ${num(v)}${unit}${unit ? ` em ${r.count}` : ""}"><i class="fill-bar" style="width:${v / max * 100}%"></i></span><b>${num(v)}${unit}</b>`; })}</div>`; };
+    return h`<span>${r.name}</span><span class="track" title="${r.name}: ${num(v)}${unit}${unit ? tx` em ${r.count}` : ""}"><i class="fill-bar" style="width:${v / max * 100}%"></i></span><b>${num(v)}${unit}</b>`; })}</div>`; };
   const assess = (items, empty) => items.length ? h`<ul class="assess">${items.map((w, i) => h`<li><span>${w.text}</span>${w.go ? h`<a class="btn" href="#/${w.go}">Treinar</a>` : w.level || w.mine ? h`<button data-w="${i}">Treinar</button>` : ""}</li>`)}</ul>` : h`<p class="muted">${empty}</p>`;
   const record = (title, rows, first) => rows.length ? h`<section class="panel"><h2>${title}</h2><table><thead><tr><th>${first}</th><th class="num">V</th><th class="num">E</th><th class="num">D</th></tr></thead><tbody>
     ${rows.map(r => h`<tr><td>${r.name}${r.color ? h` <span class="muted small">${r.color === "white" ? "brancas" : "pretas"}</span>` : ""}</td><td class="num">${r.win}</td><td class="num">${r.draw}</td><td class="num">${r.loss}</td></tr>`)}</tbody></table></section>` : "";
@@ -381,24 +431,24 @@ async function progressPage() {
   const days = p.journal.some(d => d.date === today) ? p.journal : [{ date: today, win: 0, draw: 0, loss: 0, solved: 0, tried: 0, studies: [], mistakes: 0, note: "" }, ...p.journal];
   const summary = d => {
     const n = d.win + d.draw + d.loss, parts = [];
-    if (n) parts.push(`${n} partida${n > 1 ? "s" : ""} (${d.win} V, ${d.draw} E, ${d.loss} D)`, d.mistakes === 1 ? "1 erro sério" : `${d.mistakes} erros sérios`);
-    if (d.tried) parts.push(`${d.solved} de ${d.tried} problemas certos de primeira`);
-    if (d.studies.length) parts.push("estudou " + d.studies.join(", "));
+    if (n) parts.push(n > 1 ? tx`${n} partidas (${d.win} V, ${d.draw} E, ${d.loss} D)` : tx`1 partida (${d.win} V, ${d.draw} E, ${d.loss} D)`, d.mistakes === 1 ? tr("1 erro sério") : tx`${d.mistakes} erros sérios`);
+    if (d.tried) parts.push(tx`${d.solved} de ${d.tried} problemas certos de primeira`);
+    if (d.studies.length) parts.push(tx`estudou ${list(d.studies)}`);
     return parts.length ? parts.join("; ") + "." : "Nenhum treino registrado.";
   };
   put(main, h`<div class="page"><header><h1>Progresso</h1><p class="muted">Calculado a partir das suas partidas e problemas. Variantes não entram no placar.</p></header>
     <div class="cols"><section class="panel"><h2>Pontos fortes</h2>${assess(p.strong, "Aparecem depois de algumas partidas e problemas.")}</section>
       <section class="panel" id="weak"><h2>A melhorar</h2>${assess(p.weak, "Ainda não há dados suficientes para apontar um padrão.")}</section></div>
     <section class="panel"><h2>Seu rating</h2>${p.ratings.length ? h`<div class="ratings">${p.ratings.map(r => { const n = r.history.length, d = n > 1 ? r.value - r.history[n - 2] : 0;
-      return h`<div><span class="muted small">${r.name}</span><strong>${r.value}${r.provisional ? "?" : ""}</strong>${spark(r.history, r.name)}<span class="muted small">${r.games} ${r.id === "puzzles" ? (r.games > 1 ? "problemas" : "problema") : r.games > 1 ? "partidas" : "partida"}${d ? `, último ${d > 0 ? "+" : "−"}${Math.abs(d)}` : ""}</span></div>`; })}</div>
+      return h`<div><span class="muted small">${r.name}</span><strong>${r.value}${r.provisional ? "?" : ""}</strong>${spark(r.history, r.name)}<span class="muted small">${r.games} ${r.id === "puzzles" ? (r.games > 1 ? "problemas" : "problema") : r.games > 1 ? "partidas" : "partida"}${d ? tx`, último ${(d > 0 ? "+" : "−") + Math.abs(d)}` : ""}</span></div>`; })}</div>
       <p class="muted small">O ponto de interrogação marca um rating provisório. Contam as partidas no modo Versus e os problemas novos. É uma estimativa deste programa: não equivale ao rating de sites ou da FIDE.</p>` : h`<p class="muted">Jogue no modo Versus ou resolva problemas para receber um rating em cada modalidade. <a href="#/jogar">Jogar</a></p>`}</section>
     <section class="panel"><h2>Precisão por partida</h2>${p.trend.length > 1 ? h`<div id="trend"></div><details><summary class="small muted">Ver como tabela</summary><table><thead><tr><th>Data</th><th>Adversário</th><th>Resultado</th><th class="num">Erros sérios</th><th class="num">Precisão</th></tr></thead><tbody>
-      ${[...p.trend].reverse().map(g => h`<tr><td>${g.date.split("-").reverse().join("/")}</td><td><a href="#/s/${g.id}">${g.bot}</a></td><td>${RES[g.result]}</td><td class="num">${g.mistakes}</td><td class="num">${num(g.accuracy)}%</td></tr>`)}</tbody></table></details>` : h`<p class="muted">Termine duas partidas com o treinador ligado, ou revise-as, para ver a evolução.</p>`}</section>
+      ${[...p.trend].reverse().map(g => h`<tr><td>${day(g.date)}</td><td><a href="#/s/${g.id}">${g.bot}</a></td><td>${RES[g.result]}</td><td class="num">${g.mistakes}</td><td class="num">${num(g.accuracy)}%</td></tr>`)}</tbody></table></details>` : h`<p class="muted">Termine duas partidas com o treinador ligado, ou revise-as, para ver a evolução.</p>`}</section>
     <div class="cols">${p.phases.length ? h`<section class="panel"><h2>Precisão por fase</h2>${bars(p.phases, "%")}</section>` : ""}
       ${p.themes.length ? h`<section class="panel"><h2>Acerto por tipo de problema</h2>${bars(p.themes, "%")}</section>` : ""}
       ${p.motifs.length ? h`<section class="panel"><h2>Tipos de erro mais comuns</h2>${bars(p.motifs, "")}</section>` : ""}
       ${record("Placar por adversário", p.bots, "Adversário")}${record("Suas aberturas", p.openings, "Abertura")}</div>
-    <section class="panel"><h2>Diário de treino</h2>${days.map(d => h`<div class="day"><strong>${d.date === today ? "Hoje" : new Date(d.date + "T12:00").toLocaleDateString("pt-BR", { weekday: "short", day: "numeric", month: "short" })}</strong><div><p>${summary(d)}</p><textarea rows="1" maxlength="2000" data-note="${d.date}" aria-label="Anotação de ${d.date}" placeholder="O que você aprendeu?">${d.note}</textarea></div></div>`)}</section></div>`);
+    <section class="panel"><h2>Diário de treino</h2>${days.map(d => h`<div class="day"><strong>${d.date === today ? "Hoje" : day(d.date, { weekday: "short", day: "numeric", month: "short" })}</strong><div><p>${summary(d)}</p><textarea rows="1" maxlength="2000" data-note="${d.date}" aria-label="Anotação de ${day(d.date)}" placeholder="O que você aprendeu?">${asIs(d.note)}</textarea></div></div>`)}</section></div>`);
   $("#weak").querySelectorAll("[data-w]").forEach(b => b.onclick = () => { const w = p.weak[b.dataset.w]; start(w.mine ? { kind: "puzzles", source: "mine", count: 10 } : { kind: "puzzles", level: w.level, count: 10 }); });
   main.querySelectorAll("[data-note]").forEach(a => a.onchange = guard(async () => { await api("/note", { date: a.dataset.note, text: a.value }); toast("Anotação salva."); }));
   if (p.trend.length > 1) trendChart($("#trend"), p.trend, RES);
@@ -425,7 +475,7 @@ function trendChart(el, rows, RES) {
   svg.onpointermove = e => {
     const i = idx(e), r = rows[i]; dot(i);
     cur.setAttribute("x1", x(i)); cur.setAttribute("x2", x(i)); cur.setAttribute("visibility", "visible");
-    put(tip, h`<b>${num(r.accuracy)}%</b>${r.bot}, ${RES[r.result]}, ${r.date.split("-").reverse().join("/")}`);
+    put(tip, h`<b>${num(r.accuracy)}%</b>${r.bot}, ${RES[r.result]}, ${day(r.date)}`);
     tip.hidden = false; tip.style.left = x(i) < 60 ? `calc(${x(i)}% + 10px)` : "auto"; tip.style.right = x(i) < 60 ? "auto" : `calc(${100 - x(i)}% + 10px)`;
   };
   svg.onpointerleave = () => { tip.hidden = true; cur.setAttribute("visibility", "hidden"); dot(end); };
@@ -615,7 +665,7 @@ class Screen {
   explain() {
     return this.run(async () => {
       const fen = this.fenAt(this.ply), color = this.s.color || turnOf(fen);
-      this.reading = { ...await api("/explain", { fen, color, chess960: !!this.s.chess960, you: !!this.s.color }), of: this.s.color ? "" : ` das ${COLOR[color]}` };
+      this.reading = { ...await api("/explain", { fen, color, chess960: !!this.s.chess960, you: !!this.s.color }), of: this.s.color ? "" : tx` das ${COLOR[color]}` };
     });
   }
   undo() {
@@ -654,7 +704,7 @@ class Screen {
       this.progress = null;
       if (!this.alive) return;
       this.s = await this.act("/review");
-      if (this.s.new_mistakes) toast(`${this.s.new_mistakes} ${this.s.new_mistakes > 1 ? "erros viraram problemas" : "erro virou problema"} para treinar.`);
+      if (this.s.new_mistakes) toast(this.s.new_mistakes > 1 ? tx`${this.s.new_mistakes} erros viraram problemas para treinar.` : "1 erro virou problema para treinar.");
     }).finally(() => (this.progress = null));
   }
   nextMistake() {
@@ -742,6 +792,17 @@ class Screen {
     });
   }
 
+  // O PGN sai do servidor em português: traduz os comentários e os nomes do cabeçalho.
+  async savePgn(url) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error("Algo deu errado. Tente de novo.");
+    const text = (await res.text()).replace(/\{([^}]*)\}/g, (_, c) => `{${c.replace(/\s+/g, " ").replace(/^(\s*)((?:(?!\[%).)*)/, (_, a, b) => a + tr(b))}}`)
+      .replace(/^\[(Event|White|Black) "(.*)"\]$/gm, (_, k, v) => `[${k} "${tr(v)}"]`);
+    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([text], { type: "application/x-chess-pgn" })), download: `${this.s.id}.pgn` });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
   // --- Desenho ---
   draw() {
     if (!this.alive) return;
@@ -765,7 +826,7 @@ class Screen {
     this.board.set({
       fen, legal, orientation: this.orientation, last: puzzle ? s.puzzle.last : m?.uci, check, arrows, hint: this.hint && !this.hint.uci ? this.hint.from : null,
       tag: showCoach ? { sq: m.uci.slice(2, 4), code: m.feedback.code, icon: TAGS[m.feedback.code] } : null,
-      label: `Vez das ${turn === "white" ? "brancas" : "pretas"}.` + (m ? ` Último lance: ${m.san}.` : ""),
+      label: tx`Vez das ${COLOR[turn]}.` + (m ? tx` Último lance: ${m.san}.` : ""),
     });
     this.drawStrips(fen, turn);
     this.drawEval();
@@ -827,8 +888,8 @@ class Screen {
         ${r.threat ? h`<p style="margin-top:8px">${r.threat}</p>` : ""}${r.plan ? h`<p style="margin-top:8px">${r.plan}</p><p class="muted small">Sequência: ${r.line.join(" ")}</p>` : ""}`);
     }
     if (s.kind === "opening") {
-      if (s.status === "finished") return this.speech(s.errors ? `Linha concluída com ${s.errors} ${s.errors > 1 ? "deslizes" : "deslize"}` : "Linha concluída sem erros", s.idea, h`
-        ${s.missed?.length ? h`<p style="margin-top:8px">Você errou em: ${s.missed.join(", ")}.</p>` : ""}<p class="muted small" style="margin-top:6px">${s.guided ? "Pratique de memória para fixar." : `Volta para revisão ${inDays(s.due)}.`}</p>`);
+      if (s.status === "finished") return this.speech(s.errors > 1 ? tx`Linha concluída com ${s.errors} deslizes` : s.errors ? "Linha concluída com 1 deslize" : "Linha concluída sem erros", s.idea, h`
+        ${s.missed?.length ? h`<p style="margin-top:8px">Você errou em: ${s.missed.join(", ")}.</p>` : ""}<p class="muted small" style="margin-top:6px">${s.guided ? "Pratique de memória para fixar." : tx`Volta para revisão ${inDays(s.due)}.`}</p>`);
       return this.speech(null, s.idea, s.guided ? "" : h`<p class="muted small">Jogue a linha de memória.</p>`);
     }
     if (!s.coach && !s.summary) return "";
@@ -841,8 +902,8 @@ class Screen {
     if (!mv.feedback) return this.coaching || this.busy ? this.speech(null, "Avaliando o lance...") : "";
     const f = mv.feedback, bad = BAD.includes(f.code), mine = !s.color || mv.color === s.color;
     // Textos falam com quem jogou; no lance do adversário mostramos só a classificação e a alternativa.
-    const text = mine || !bad ? f.text : `O adversário errou. Melhor era ${fig(f.best_san, mv.color)}.`;
-    return this.speech(h`${tag(f.code)} ${fig(mv.san, mv.color)}: ${f.label.toLowerCase()}`, text, h`
+    const text = mine || !bad ? f.text : tx`O adversário errou. Melhor era ${fig(f.best_san, mv.color)}.`;
+    return this.speech(h`${tag(f.code)} ${fig(mv.san, mv.color)}: ${low(f.label)}`, text, h`
       ${mine && (f.pros.length || f.cons.length) ? h`<ul class="pc-list" style="margin-top:6px">${f.pros.map(t => h`<li class="pro">${t}</li>`)}${f.cons.map(t => h`<li class="con">${t}</li>`)}</ul>` : ""}
       ${bad ? h`<p class="muted small" style="margin-top:6px">Linha melhor: ${figs(f.best_line, mv.color)}</p>` : ""}
       ${bad && mine && s.color ? h`<div class="row" style="margin-top:8px"><button data-retry="${ply}">Tentar de novo</button></div>` : ""}`);
@@ -879,7 +940,7 @@ class Screen {
     return h`<div class="block">${r.advice ? h`<p>${r.advice}</p>` : ""}<div class="acc"><span class="muted small">Precisão</span><span class="n small">${versus ? "Você" : "Brancas"}</span><span class="n small">${versus ? "Adversário" : "Pretas"}</span>
       <span></span><span class="n hero">${num(r[a].accuracy ?? "–")}</span><span class="n hero">${num(r[b].accuracy ?? "–")}</span>
       ${rows.map(c => h`<span class="lbl">${tag(c)} ${LABELS[c]}</span><span class="n">${r[a].counts[c]}</span><span class="n">${r[b].counts[c]}</span>`)}</div></div>
-      <div class="block"><h3>${versus ? "Sua chance de vitória" : "Chance de vitória das brancas"}</h3>${this.graph()}<p class="muted small">Nos lances, + é vantagem ${versus ? "sua" : "das brancas"} e − ${versus ? "do adversário" : "das pretas"}.</p></div>`;
+      <div class="block"><h3>${versus ? "Sua chance de vitória" : "Chance de vitória das brancas"}</h3>${this.graph()}<p class="muted small">${versus ? "Nos lances, + é vantagem sua e − do adversário." : "Nos lances, + é vantagem das brancas e − das pretas."}</p></div>`;
   }
 
   // Avaliação do ponto de vista do usuário; na análise livre, das brancas.
@@ -919,7 +980,7 @@ class Screen {
     if (this.s.kind !== "analysis") return "";
     if (!this.info) return h`<div class="block"><p class="muted small">Analisando...</p></div>`;
     const a = this.info.analysis;
-    return h`<div class="block"><p class="muted small">${a.engine}${a.depth ? `, profundidade ${a.depth}` : ""}. + é vantagem das brancas, − das pretas.</p>${a.lines.map(l => h`<button class="line" data-uci="${l.pv_uci[0]}"><b>${this.score(l.score)}</b><span>${figs(l.pv_san, turnOf(this.fenAt(this.ply)))}</span></button>`)}
+    return h`<div class="block"><p class="muted small">${a.engine}${a.depth ? tx`, profundidade ${a.depth}` : ""}. + é vantagem das brancas, − das pretas.</p>${a.lines.map(l => h`<button class="line" data-uci="${l.pv_uci[0]}"><b>${this.score(l.score)}</b><span>${figs(l.pv_san, turnOf(this.fenAt(this.ply)))}</span></button>`)}
       ${this.info.book.length ? h`<p class="small"><span class="muted">No livro:</span> ${this.info.book.map(b => `${fig(b.san, turnOf(this.fenAt(this.ply)))} ${Math.round(b.percent)}%`).join(", ")}</p>` : ""}</div>`;
   }
 
@@ -953,6 +1014,8 @@ class Screen {
     on("[data-branch]", b => this.branch(+b.dataset.branch));
     on("[data-unflag]", b => this.run(async () => { this.s = await api(`/sessions/${s.id}/checkpoints/${b.dataset.unflag}`, null, "DELETE"); }));
     on("[data-uci]", b => !this.busy && this.userMove(b.dataset.uci));
+    const pgn = $("[data-pgn]", side);
+    if (pgn && lang !== "pt") pgn.onclick = guard(async e => { e.preventDefault(); await this.savePgn(pgn.href); });
     this.bindGraph();
     const box = $(".scroll", side), cur = $(".moves [aria-current]", side);
     if (box) {
@@ -974,7 +1037,7 @@ class Screen {
     const myTurn = active && this.atEnd && !this.busy && s.position.turn === s.color;
     const mine = s.moves.some(m => m.color === s.color);
     const mistakes = s.summary && s.color ? s.summary[s.color].counts.mistake + s.summary[s.color].counts.blunder : 0;
-    const sub = [labelled(s), !active ? status(s) : s.opening ? `${s.opening.eco} ${s.opening.name}` : s.kind === "endgame" ? (s.goal === "win" ? "Vença a posição" : "Segure o empate") : ""].filter(Boolean).join(". ");
+    const sub = [labelled(s), !active ? status(s) : s.opening ? `${s.opening.eco} ${tr(s.opening.name)}` : s.kind === "endgame" ? tr(s.goal === "win" ? "Vença a posição" : "Segure o empate") : ""].filter(Boolean).join(". ");
     let foot;
     if (!active) {
       foot = s.kind === "opening"
@@ -997,16 +1060,16 @@ class Screen {
     put(side, h`<header><h2>${s.title}</h2>${sub ? h`<p class="muted small">${sub}</p>` : ""}</header>
       <div class="scroll">${friend ? this.friendBlock() : ""}${rated}${this.coachBlock()}${this.linesBlock()}${this.reviewBlock()}${this.movesBlock()}${this.checkpointsBlock()}</div>
       <footer><div class="row fill nav-moves"><button data-a="first" aria-label="Início">⏮</button><button data-a="prev" aria-label="Lance anterior">◀</button><button data-a="fwd" aria-label="Próximo lance">▶</button><button data-a="last" aria-label="Fim">⏭</button><button data-a="flip" aria-label="Girar tabuleiro">⇅</button></div>${foot}
-      <div class="row between small"><span></span>${n ? h`<a href="/api/sessions/${s.id}/pgn" download>Baixar PGN</a>` : ""}</div></footer>`);
+      <div class="row between small"><span></span>${n ? h`<a href="/api/sessions/${s.id}/pgn" download data-pgn>Baixar PGN</a>` : ""}</div></footer>`);
   }
 
   drawRushSide(side) {
     const s = this.s, ok = s.results.filter(r => r.ok).length, lost = s.results.length - ok, record = ok > s.best;
     const lives = h`<div class="dots" role="img" aria-label="${lost} de 3 erros">${[0, 1, 2].map(i => h`<i class="${i < lost ? "no" : ""}">${i < lost ? "✕" : ""}</i>`)}</div>`;
     const done = s.status !== "active";
-    put(side, h`<header><h2>${done ? (lost >= 3 ? "Três erros: fim" : s.clock_now.white > 0 ? "Você resolveu todos" : "Tempo esgotado") : `Você joga de ${COLOR[s.puzzle.color]}`}</h2><p class="muted small">${done ? s.title : s.puzzle.theme}</p></header>
+    put(side, h`<header><h2>${done ? (lost >= 3 ? "Três erros: fim" : s.clock_now.white > 0 ? "Você resolveu todos" : "Tempo esgotado") : tx`Você joga de ${COLOR[s.puzzle.color]}`}</h2><p class="muted small">${done ? s.title : s.puzzle.theme}</p></header>
       <div class="scroll"><div class="block"><p class="score ${this.flash || ""}"><strong>${ok}</strong> ${ok === 1 ? "acerto" : "acertos"}</p>${lives}
-        <p class="muted small">${done && record ? (s.best ? `Novo recorde! O anterior era ${s.best}.` : "Seu primeiro recorde neste tempo.") : s.best ? `Seu recorde: ${s.best}` : "Três erros encerram a rodada."}</p></div></div>
+        <p class="muted small">${done && record ? (s.best ? tx`Novo recorde! O anterior era ${s.best}.` : "Seu primeiro recorde neste tempo.") : s.best ? tx`Seu recorde: ${s.best}` : "Três erros encerram a rodada."}</p></div></div>
       <footer>${done ? h`<button class="primary big" data-a="rush">Jogar de novo</button>${lost ? h`<button data-a="missed">Treinar os que errei</button>` : ""}<a class="btn" href="#/problemas">Voltar aos problemas</a>` : h`<p class="muted small">Sem dicas. Se errar, o próximo problema aparece na hora.</p>`}</footer>`);
   }
 
@@ -1022,10 +1085,10 @@ class Screen {
         <footer><button class="primary big" data-a="more" ${s.theme || s.title.startsWith("Problemas") && s.title !== "Problemas perdidos" ? "" : "hidden"}>Mais ${s.total}</button><a class="btn" href="#/">Voltar ao início</a></footer>`);
       return;
     }
-    const turn = `Você joga de ${COLOR[s.puzzle.color]}`;
-    const lead = s.puzzle.played ? `Na partida você jogou ${s.puzzle.played}. Encontre um lance melhor.` : s.theme === "long" ? `Calcule até o fim antes de jogar: são ${s.puzzle.moves} lances seus.` : s.puzzle.id[0] !== "m" && s.puzzle.theme === "Salve a posição" ? "Você está em apuros. Só um lance segura a posição." : "Encontre o melhor lance.";
-    const place = `${s.theme ? s.title.split(",")[0] + ". " : ""}Problema ${s.index + 1} de ${s.total}`;
-    const kinds = s.solved_current && s.puzzle.types.length ? h`<p class="muted small">Neste problema: ${s.puzzle.types.join(", ").toLowerCase()}.</p>` : "";
+    const turn = tx`Você joga de ${COLOR[s.puzzle.color]}`;
+    const lead = s.puzzle.played ? tx`Na partida você jogou ${s.puzzle.played}. Encontre um lance melhor.` : s.theme === "long" ? tx`Calcule até o fim antes de jogar: são ${s.puzzle.moves} lances seus.` : s.puzzle.id[0] !== "m" && s.puzzle.theme === "Salve a posição" ? "Você está em apuros. Só um lance segura a posição." : "Encontre o melhor lance.";
+    const place = (s.theme ? tr(s.title.split(",")[0]) + ". " : "") + tx`Problema ${s.index + 1} de ${s.total}`;
+    const kinds = s.solved_current && s.puzzle.types.length ? h`<p class="muted small">Neste problema: ${s.puzzle.types.map(low).join(", ")}.</p>` : "";
     const sequence = (frames, at) => h`<p class="sequence">${frames.map((f, i) => h`<span class="${i === at ? "on" : ""}">${f.san}</span>`)}</p>`;
     if (this.demo) {
       const d = this.demo;
@@ -1055,7 +1118,7 @@ async function sessionPage(id) {
 }
 
 // --- Rotas -------------------------------------------------------------------------
-const routes = { "": home, jogar: playPage, problemas: puzzlesPage, aberturas: openingsPage, finais: endgamesPage, analise: analysisPage, historico: () => historyPage(), progresso: progressPage, usuarios: usersPage, aparencia: lookPage };
+const routes = { "": home, jogar: playPage, problemas: puzzlesPage, aberturas: openingsPage, finais: endgamesPage, analise: analysisPage, historico: () => historyPage(), progresso: progressPage, usuarios: usersPage, aparencia: lookPage, sobre: aboutPage };
 async function route() {
   if (live) live.alive = false;
   live = null;

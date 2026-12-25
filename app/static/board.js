@@ -1,4 +1,6 @@
 // Tabuleiro: arrastar, clicar, animar, setas, desenhos do usuário e promoção.
+import { tr } from "./i18n.js";
+
 const FILES = "abcdefgh";
 
 export function parseFen(fen) {
@@ -89,7 +91,7 @@ export class Board {
       this.place(p.img, sq);
     }
     this.el.classList.toggle("nomove", !Object.keys(this.pos.legal).length);
-    this.el.setAttribute("aria-label", "Tabuleiro. " + (pos.label || ""));
+    this.el.setAttribute("aria-label", tr("Tabuleiro.") + " " + (pos.label || ""));
     this.drawMarks();
     this.drawArrows();
   }

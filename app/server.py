@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field
 from app import coach, lan, progress, rating, store
 from app.books import OpeningDatabase, PolyglotManager
 from app import online
-from app.content import BOTS, ENDGAMES, OPENINGS, PROFILES, TIMES
+from app.content import AIMS, BOTS, ENDGAMES, OPENINGS, PROFILES, TIMES
 from app.engine import EngineManager
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -91,7 +91,7 @@ def user_from_cookie(headers: Dict[bytes, bytes]) -> Optional[str]:
     return store.pick_user(cookie_parser(headers.get(b"cookie", b"").decode("latin-1")).get(USER_COOKIE))
 
 
-app = FastAPI(title="Chess Coach", version="2.3.0", lifespan=lifespan)
+app = FastAPI(title="Chess Coach", version="2.4.0", lifespan=lifespan)
 app.add_middleware(UserContext, pick=user_from_cookie)
 # Só aceita acesso desta máquina, mesmo se outro site tentar apontar para cá.
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
@@ -540,9 +540,16 @@ class UserRequest(BaseModel):
     piece: str = "K"
 
 
+class SetupRequest(UserRequest):
+    profile: str
+    aim: str
+    lang: str = Field(pattern=r"^[a-z]{2}$")
+
+
 class LookRequest(BaseModel):
     theme: str = Field(pattern=r"^[a-z]{1,20}$")
     board: str = Field(pattern=r"^[a-z]{1,20}$")
+    lang: Optional[str] = Field(default=None, pattern=r"^[a-z]{2}$")
 
 
 class GoalsRequest(BaseModel):
@@ -577,7 +584,11 @@ def remember(response: Response, uid: str) -> None:
 
 @app.get("/api/users")
 def api_users() -> Dict[str, Any]:
-    return {"users": store.load_users(), "current": store.USER.get()}
+    users, current = store.load_users(), store.USER.get()
+    lang = next((u.get("lang") for u in users if u["id"] == current), None)
+    if current and not lang and store.load_training()["profile"]:
+        lang = "pt"  # já treinava quando só havia português
+    return {"users": users, "current": current, "lang": lang}
 
 
 @app.post("/api/users")
@@ -623,11 +634,29 @@ def api_user_delete(uid: str) -> Dict[str, Any]:
 
 @app.post("/api/look")
 def api_look(req: LookRequest) -> Dict[str, Any]:
-    """Tema e cores do tabuleiro de quem está treinando. A lista de opções fica em look.js."""
+    """Tema, tabuleiro e idioma de quem está treinando. As opções ficam em look.js e i18n.js."""
     with store.LOCK:
         users = store.load_users()
-        find_user(users, store.USER.get() or "").update(theme=req.theme, board=req.board)
+        find_user(users, store.USER.get() or "").update(req.model_dump(exclude_none=True))
         store.save_users(users)
+    return {"ok": True}
+
+
+@app.post("/api/setup")
+def api_setup(req: SetupRequest) -> Dict[str, Any]:
+    """Configuração inicial: nome, avatar, idioma, nível e metas de uma vez."""
+    fields = user_fields(req)
+    if req.profile not in PROFILES:
+        raise bad("Perfil desconhecido.")
+    if req.aim not in AIMS:
+        raise bad("Objetivo desconhecido.")
+    with store.LOCK:
+        users = store.load_users()
+        find_user(users, store.USER.get() or "").update(fields, lang=req.lang)
+        store.save_users(users)
+        training = store.load_training()
+        training.update(profile=req.profile, goals=dict(AIMS[req.aim]["goals"]))
+        store.save_training(training)
     return {"ok": True}
 
 
@@ -748,6 +777,11 @@ def suggested_bot(sessions: List[Dict[str, Any]], profile: Dict[str, Any]) -> in
     return bot
 
 
+@app.get("/api/about")
+def api_about() -> Dict[str, Any]:
+    return {"version": app.version}
+
+
 @app.get("/api/home")
 def api_home() -> Dict[str, Any]:
     sessions = store.all_sessions()
@@ -771,6 +805,7 @@ def api_home() -> Dict[str, Any]:
         "user": find_user(store.load_users(), store.USER.get() or ""),
         "profile": training["profile"],
         "profiles": [{"id": k, **v} for k, v in PROFILES.items()],
+        "aims": [{"id": k, **v} for k, v in AIMS.items()],
         "stats": progress_overview(sessions, training),
         "recent": [brief(s) for s in sessions[:6]],
         "resume": next(
@@ -1711,6 +1746,12 @@ def api_analyze(req: AnalyzeRequest) -> Dict[str, Any]:
     }
 
 
+@app.get("/api/openings/{lang}")
+def api_opening_names(lang: str) -> Dict[str, str]:
+    """Nomes do catálogo de aberturas em outro idioma, a partir do nome em português."""
+    return eco_db.names(lang)
+
+
 @app.get("/api/live")
 def api_live() -> JSONResponse:
     if not LIVE_STATE_PATH.exists():
@@ -1979,5 +2020,6 @@ def guest_resign(room: lan.Room = Depends(seated)) -> Dict[str, Any]:
 
 
 guest_app.get("/pieces/{code}.svg")(api_piece)
+guest_app.get("/api/openings/{lang}")(api_opening_names)
 guest_app.mount("/static", FreshFiles(directory=str(STATIC_DIR)), name="static")
 app.mount("/static", FreshFiles(directory=str(STATIC_DIR)), name="static")

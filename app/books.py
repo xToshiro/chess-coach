@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 import chess
 import chess.polyglot
 
+from app import opening_names
 from app.paths import ECO_DIR, POLYGLOT_DIR
 
 
@@ -112,6 +113,7 @@ class OpeningDatabase:
     def __init__(self, eco_dir: Path = ECO_DIR) -> None:
         self.by_epd: Dict[str, Dict[str, str]] = {}
         self.count = 0
+        self.english: Dict[str, str] = {}  # nome em português -> nome original
         for tsv in sorted(eco_dir.glob("*.tsv")):
             with tsv.open("r", encoding="utf-8") as fh:
                 for row in csv.DictReader(fh, delimiter="\t"):
@@ -132,12 +134,19 @@ class OpeningDatabase:
                     board.push_san(token)
         except ValueError:
             return
+        original = (row.get("name") or "").strip()
+        name = portuguese_name(original)
+        self.english.setdefault(name, original)
         self.by_epd[self._key(board)] = {
             "eco": (row.get("eco") or "").strip(),
-            "name": portuguese_name((row.get("name") or "").strip()),
+            "name": name,
             "pgn": pgn,
         }
         self.count += 1
+
+    def names(self, lang: str) -> Dict[str, str]:
+        """Cada nome em português com o equivalente em outro idioma."""
+        return {pt: opening_names.translate(en, lang) for pt, en in self.english.items()}
 
     def lookup(self, board: chess.Board) -> Optional[Dict[str, str]]:
         return self.by_epd.get(self._key(board))

@@ -36,6 +36,20 @@ PROFILES = {
     "avancado": {"name": "Avançado", "about": "Jogo em clube ou torneios", "bot": 6, "puzzles": 4},
 }
 
+# Objetivo escolhido na primeira tela: só define as metas iniciais, que podem ser mudadas depois.
+AIMS = {
+    "melhorar": {"name": "Melhorar em tudo", "about": "Por dia: 5 problemas, 1 abertura e 1 partida",
+                 "goals": {"puzzles": 5, "openings": 1, "games": 1, "days": 5}},
+    "tatica": {"name": "Enxergar mais táticas", "about": "Por dia: 12 problemas e 1 partida",
+               "goals": {"puzzles": 12, "openings": 0, "games": 1, "days": 5}},
+    "aberturas": {"name": "Conhecer aberturas", "about": "Por dia: 3 problemas, 3 aberturas e 1 partida",
+                  "goals": {"puzzles": 3, "openings": 3, "games": 1, "days": 5}},
+    "competir": {"name": "Competir", "about": "Por dia: 10 problemas, 1 abertura e 2 partidas",
+                 "goals": {"puzzles": 10, "openings": 1, "games": 2, "days": 6}},
+    "diversao": {"name": "Jogar por diversão", "about": "3 dias por semana, com 3 problemas e 1 partida",
+                 "goals": {"puzzles": 3, "openings": 0, "games": 1, "days": 3}},
+}
+
 OPENINGS = [
     {"id": "italiana", "name": "Abertura Italiana", "color": "white", "level": 1, "line": "e4 e5 Nf3 Nc6 Bc4 Bc5 c3 Nf6 d3 d6 O-O O-O",
      "idea": "Desenvolva rápido, mire em f7 e prepare o avanço d4 com c3."},

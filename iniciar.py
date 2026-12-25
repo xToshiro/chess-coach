@@ -5,6 +5,7 @@ Nas seguintes, só abre o programa. Uso: python iniciar.py [--sem-navegador]
 """
 import hashlib
 import io
+import locale
 import os
 import platform
 import socket
@@ -52,6 +53,95 @@ BUILDS = {
 }
 BUILDS[("Darwin", "arm64")] = BUILDS[("Darwin", "x64")]
 
+# Avisos desta janela: (inglês, espanhol, francês, alemão). A interface tem os dela em app/static/lang.
+TEXTS = {
+    "Preparando o ambiente (só na primeira vez)...": (
+        "Preparing the environment (first time only)...",
+        "Preparando el entorno (solo la primera vez)...",
+        "Préparation de l'environnement (la première fois seulement)...",
+        "Umgebung wird vorbereitet (nur beim ersten Mal)...",
+    ),
+    "Não foi possível criar o ambiente Python em {}.": (
+        "Could not create the Python environment in {}.",
+        "No se pudo crear el entorno de Python en {}.",
+        "Impossible de créer l'environnement Python dans {}.",
+        "Die Python-Umgebung in {} konnte nicht erstellt werden.",
+    ),
+    "No Debian e no Ubuntu, instale o que falta com: {}": (
+        "On Debian and Ubuntu, install what is missing with: {}",
+        "En Debian y Ubuntu, instala lo que falta con: {}",
+        "Sous Debian et Ubuntu, installez ce qui manque avec : {}",
+        "Unter Debian und Ubuntu installierst du das Fehlende mit: {}",
+    ),
+    "Instale o Stockfish pelo seu sistema (ou defina STOCKFISH_PATH) e rode de novo.": (
+        "Install Stockfish from your system (or set STOCKFISH_PATH) and run again.",
+        "Instala Stockfish desde tu sistema (o define STOCKFISH_PATH) y ejecuta de nuevo.",
+        "Installez Stockfish depuis votre système (ou définissez STOCKFISH_PATH) et relancez.",
+        "Installiere Stockfish über dein System (oder setze STOCKFISH_PATH) und starte neu.",
+    ),
+    "Baixando o Stockfish: {}%": (
+        "Downloading Stockfish: {}%", "Descargando Stockfish: {}%", "Téléchargement de Stockfish : {} %", "Stockfish wird geladen: {} %",
+    ),
+    "O arquivo do Stockfish chegou corrompido. Rode de novo para baixar outra vez.": (
+        "The Stockfish file arrived corrupted. Run again to download it once more.",
+        "El archivo de Stockfish llegó dañado. Ejecuta de nuevo para descargarlo otra vez.",
+        "Le fichier de Stockfish est arrivé corrompu. Relancez pour le télécharger à nouveau.",
+        "Die Stockfish-Datei ist beschädigt angekommen. Starte neu, um sie noch einmal zu laden.",
+    ),
+    "Nenhuma porta livre entre 8765 e 8784.": (
+        "No free port between 8765 and 8784.", "Ningún puerto libre entre 8765 y 8784.",
+        "Aucun port libre entre 8765 et 8784.", "Kein freier Port zwischen 8765 und 8784.",
+    ),
+    "É preciso Python 3.9 ou mais novo: {}": (
+        "Python 3.9 or newer is required: {}", "Se necesita Python 3.9 o más nuevo: {}",
+        "Python 3.9 ou plus récent est nécessaire : {}", "Python 3.9 oder neuer wird benötigt: {}",
+    ),
+    "O Chess Coach já está aberto em {}": (
+        "Chess Coach is already open at {}", "Chess Coach ya está abierto en {}",
+        "Chess Coach est déjà ouvert sur {}", "Chess Coach ist schon geöffnet unter {}",
+    ),
+    "O Stockfish não abriu nesta máquina. Instale-o pelo seu sistema e defina STOCKFISH_PATH com o caminho do executável.": (
+        "Stockfish did not start on this machine. Install it from your system and set STOCKFISH_PATH to the path of the executable.",
+        "Stockfish no se abrió en esta máquina. Instálalo desde tu sistema y define STOCKFISH_PATH con la ruta del ejecutable.",
+        "Stockfish n'a pas démarré sur cette machine. Installez-le depuis votre système et donnez à STOCKFISH_PATH le chemin de l'exécutable.",
+        "Stockfish ließ sich auf diesem Rechner nicht starten. Installiere es über dein System und setze STOCKFISH_PATH auf den Pfad der Datei.",
+    ),
+    "A instalação parou: {}": (
+        "The installation stopped: {}", "La instalación se detuvo: {}", "L'installation s'est arrêtée : {}", "Die Installation wurde abgebrochen: {}",
+    ),
+    "Confira a internet e rode de novo.": (
+        "Check your internet connection and run again.", "Revisa tu internet y ejecuta de nuevo.",
+        "Vérifiez votre connexion internet et relancez.", "Prüfe deine Internetverbindung und starte neu.",
+    ),
+    "Chess Coach aberto em {}": (
+        "Chess Coach is open at {}", "Chess Coach abierto en {}", "Chess Coach est ouvert sur {}", "Chess Coach ist geöffnet unter {}",
+    ),
+    "Para encerrar, feche esta janela.": (
+        "To quit, close this window.", "Para salir, cierra esta ventana.", "Pour quitter, fermez cette fenêtre.", "Zum Beenden dieses Fenster schließen.",
+    ),
+    "Aperte Enter para fechar.": (
+        "Press Enter to close.", "Pulsa Enter para cerrar.", "Appuyez sur Entrée pour fermer.", "Zum Schließen Enter drücken.",
+    ),
+}
+
+
+def system_language():
+    """Idioma do sistema em duas letras; o que não tem tradução usa inglês."""
+    if os.name == "nt":
+        import ctypes
+
+        name = locale.windows_locale.get(ctypes.windll.kernel32.GetUserDefaultUILanguage(), "")
+    else:
+        name = next((os.environ[k] for k in ("LC_ALL", "LC_MESSAGES", "LANG") if os.environ.get(k)), "")
+    return name[:2].lower()
+
+
+def say(text, *values):
+    lang = system_language()
+    if lang != "pt":
+        text = TEXTS[text][{"es": 1, "fr": 2, "de": 3}.get(lang, 0)]
+    return text.format(*values)
+
 
 def venv_python():
     return VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
@@ -82,13 +172,13 @@ def install_packages():
     if (stamp.exists() and stamp.read_text(encoding="utf-8") == wanted
             and python_works("import chess, fastapi, pydantic, uvicorn")):
         return
-    print("Preparando o ambiente (só na primeira vez)...", flush=True)
+    print(say("Preparando o ambiente (só na primeira vez)..."), flush=True)
     try:
         subprocess.run([sys.executable, "-m", "venv", "--clear", str(VENV)], check=True)
     except subprocess.CalledProcessError:
-        hint = ("\nNo Debian e no Ubuntu, instale o que falta com: sudo apt install python3-venv"
+        hint = ("\n" + say("No Debian e no Ubuntu, instale o que falta com: {}", "sudo apt install python3-venv")
                 if platform.system() == "Linux" else "")
-        sys.exit(f"Não foi possível criar o ambiente Python em {VENV}.{hint}")
+        sys.exit(say("Não foi possível criar o ambiente Python em {}.", VENV) + hint)
     subprocess.run(
         [str(venv_python()), "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
          "-r", str(REQUIREMENTS)],
@@ -127,7 +217,7 @@ def download_engine():
     arch = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
     build = BUILDS.get((platform.system(), arch))
     if not build:
-        sys.exit("Instale o Stockfish pelo seu sistema (ou defina STOCKFISH_PATH) e rode de novo.")
+        sys.exit(say("Instale o Stockfish pelo seu sistema (ou defina STOCKFISH_PATH) e rode de novo."))
     name, digest = build
     data = bytearray()
     with open_url(RELEASE + name) as res:
@@ -138,10 +228,10 @@ def download_engine():
                 break
             data += chunk
             if total:
-                print(f"\rBaixando o Stockfish: {len(data) * 100 // total}%", end="", flush=True)
+                print("\r" + say("Baixando o Stockfish: {}%", len(data) * 100 // total), end="", flush=True)
     print()
     if hashlib.sha256(data).hexdigest() != digest:
-        sys.exit("O arquivo do Stockfish chegou corrompido. Rode de novo para baixar outra vez.")
+        sys.exit(say("O arquivo do Stockfish chegou corrompido. Rode de novo para baixar outra vez."))
 
     # Extrai só o executável, com nome fixo, ignorando os caminhos do arquivo compactado.
     if name.endswith(".zip"):
@@ -181,17 +271,17 @@ def pick_port():
                     return -port  # o programa já está aberto
     if free:
         return free
-    sys.exit("Nenhuma porta livre entre 8765 e 8784.")
+    sys.exit(say("Nenhuma porta livre entre 8765 e 8784."))
 
 
 def main():
     if sys.version_info < (3, 9):
-        sys.exit("É preciso Python 3.9 ou mais novo: https://www.python.org/downloads/")
+        sys.exit(say("É preciso Python 3.9 ou mais novo: {}", "https://www.python.org/downloads/"))
     show = "--sem-navegador" not in sys.argv
     port = pick_port()
     url = f"http://127.0.0.1:{abs(port)}"
     if port < 0:
-        print(f"O Chess Coach já está aberto em {url}")
+        print(say("O Chess Coach já está aberto em {}", url))
         if show:
             webbrowser.open(url)
         return
@@ -200,15 +290,15 @@ def main():
         if not engine_ready():
             download_engine()
             if not engine_ready():
-                sys.exit("O Stockfish não abriu nesta máquina. Instale-o pelo seu sistema e defina "
-                         "STOCKFISH_PATH com o caminho do executável.")
+                sys.exit(say("O Stockfish não abriu nesta máquina. Instale-o pelo seu sistema e defina "
+                             "STOCKFISH_PATH com o caminho do executável."))
     except (subprocess.CalledProcessError, OSError) as exc:
-        sys.exit(f"A instalação parou: {exc}\nConfira a internet e rode de novo.")
+        sys.exit(say("A instalação parou: {}", exc) + "\n" + say("Confira a internet e rode de novo."))
 
     def open_when_ready():
         for _ in range(60):
             if running(port):
-                print(f"\nChess Coach aberto em {url}\nPara encerrar, feche esta janela.", flush=True)
+                print("\n" + say("Chess Coach aberto em {}", url) + "\n" + say("Para encerrar, feche esta janela."), flush=True)
                 if show:
                     webbrowser.open(url)
                 return
@@ -239,5 +329,5 @@ if __name__ == "__main__":
         # Sem isto, a janela do executável fecharia antes de dar para ler o aviso.
         if FROZEN and exc.code:
             print(exc.code)
-            input("Aperte Enter para fechar.")
+            input(say("Aperte Enter para fechar."))
         sys.exit(exc.code if not FROZEN else bool(exc.code))

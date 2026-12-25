@@ -4,13 +4,13 @@
 
 A chess trainer that runs on your own computer, from beginner to advanced. Play a game, understand your mistakes and train on them. Once installed it works offline (only importing online games needs the internet), and your games never leave your machine.
 
-![A game with the coach explaining a mistake](docs/images/coach.png)
+![A game with the coach explaining a mistake](docs/images/en/coach.png)
 
-> The interface is currently in Brazilian Portuguese. The tutorial below gives each button's name and what it means.
+> The interface is available in English, Portuguese, Spanish, French and German. It starts in your browser's language, and you can change it at any time in **Appearance**. The translations are still in progress and may contain mistakes: if you find one or want to improve them, [contributions are welcome](#translations).
 
 ## Why it was made
 
-Chess Coach started as a personal project, made to help its author train during the holidays. The idea is to have one place that closes the whole loop: play, see what went wrong and why, then practise exactly that. It is free and open source so anyone can download it and do the same.
+Chess Coach started as a personal project, made to help its author train during the holidays. The idea is to have one place that closes the whole loop: play, see what went wrong and why, then practice exactly that. It is free and open source so anyone can download it and do the same.
 
 ## Install
 
@@ -36,89 +36,90 @@ In the source code version, dependencies are stored in `.chess-coach` in your us
 
 ## Tutorial
 
-### 1. Pick your level
+### 1. Tell it who you are
 
-On the first run, choose between *Iniciante* (beginner), *Casual*, *Intermediário* (intermediate) and *Avançado* (advanced). The home page (*Início*) then suggests a daily routine: puzzles, an opening and a game.
+On the first run, choose the language, your name, an avatar, your level (*Beginner*, *Casual*, *Intermediate* or *Advanced*) and your goal, which sets your first daily targets. The home page then suggests a daily routine: puzzles, an opening and a game.
 
-![Home page](docs/images/home.png)
+![Home page](docs/images/en/home.png)
 
-**Mudar metas** (Change goals) sets how many puzzles, openings and games you want per day, and how many days per week.
+**Change goals** sets how many puzzles, openings and games you want per day, and how many days per week.
 
-If more people use the computer, click your name in the side menu, or **Trocar usuário** (Switch user), then **Novo usuário** (New user). Each user has their own games, level, rating, goals and progress. There are no passwords: users keep training organised, not private.
+If more people use the computer, click your name in the side menu, or **Switch user**, then **New user**. Each user has their own games, level, rating, goals and progress. There are no passwords: users keep training organised, not private.
 
-![Users page](docs/images/users.png)
+![Users page](docs/images/en/users.png)
 
 ### 2. Play a game
 
-Open **Jogar** (Play), then choose a mode, an opponent, your colour and a time control.
+Open **Play**, then choose a mode, an opponent, your color and a time control.
 
-- **Treinador** (Coach): comments on your moves, two-step hints and takebacks. Unrated.
+- **Coach**: comments on your moves, two-step hints and takebacks. Unrated.
 - **Versus**: no help until the end. Rated.
 
 There are ten opponents, from 400 rating to full-strength Stockfish.
 
-![Choosing a mode and an opponent](docs/images/play.png)
+![Choosing a mode and an opponent](docs/images/en/play.png)
 
 During a coached game:
 
 | Button | What it does |
 | --- | --- |
-| **Dica** | Hint. Press again for a more direct one |
-| **Explicar** | Explains the position: strengths, problems, threats and a plan |
-| **Voltar lance** | Takes back your move |
+| **Hint** | Points you to the right idea. Press again for a more direct one |
+| **Explain** | Explains the position: strengths, problems, threats and a plan |
+| **Take back** | Takes back your move |
 | **Checkpoint** | Marks this moment so you can return and try another continuation |
-| **Mostrar barra** | Shows the live evaluation bar |
-| **Tentar de novo** | Retries the move the coach just criticised |
+| **Show bar** | Shows the live evaluation bar |
+| **Try again** | Retries the move the coach just criticised |
 
 To plan on the board, drag with the **right mouse button** to draw an arrow, or right-click a square to circle it. Repeat to erase one, or left-click the board to clear them all. This works on every board.
 
 ### 3. Review it
 
-When the game ends, press **Revisar partida** (Review game). You get your accuracy, a graph of the game and the decisive moments. **Próximo erro** (Next mistake) jumps through your errors, and **Jogar daqui** (Play from here) replays any position. Your mistakes become puzzles.
+When the game ends, press **Review game**. You get your accuracy, a graph of the game and the decisive moments. **Next mistake** jumps through your errors, and **Play from here** replays any position. Your mistakes become puzzles.
 
-![Game review](docs/images/review.png)
+![Game review](docs/images/en/review.png)
 
 ### 4. Train with puzzles
 
-**Problemas** (Puzzles) mixes tactics checked by Stockfish with positions from your own games, and brings them back over time with spaced repetition. If you miss, the board shows the opponent's reply and lets you try again. There is also a race against the clock: 3 or 5 minutes, three mistakes and it is over.
+**Puzzles** mixes tactics checked by Stockfish with positions from your own games, and brings them back over time with spaced repetition. If you miss, the board shows the opponent's reply and lets you try again. There is also a race against the clock: 3 or 5 minutes, three mistakes and it is over.
 
-Pick what to train: checkmates, winning material, **sacrifices**, **long calculation** (four moves or more), forks, pins, skewers, discovered attacks, quiet moves, defence, trapped-king mates (back-rank and smothered), promotion or endgame tactics. **Variado** mixes them all.
+Pick what to train: checkmates, winning material, **sacrifices**, **long calculation** (four moves or more), forks, pins, skewers, discovered attacks, quiet moves, defense, trapped-king mates (back-rank and smothered), promotion or endgame tactics. **Mixed** mixes them all.
 
-![A puzzle made from one of your own mistakes](docs/images/puzzle.png)
+![A puzzle made from one of your own mistakes](docs/images/en/puzzle.png)
 
 ### 5. Learn openings and endgames
 
-**Aberturas** (Openings) has 69 lines for White and Black, grouped by family, with search and filters by colour and level. *Aprender* (Learn) shows each move and *Praticar* (Practise) asks you to remember it. Lines come back for review: the next day if you slip, and further and further apart as you get them right.
+**Openings** has 69 lines for White and Black, grouped by family, with search and filters by color and level. *Learn* shows each move and *Practice* asks you to remember it. Lines come back for review: the next day if you slip, and further and further apart as you get them right.
 
-**Finais** (Endgames) has 21 endings to play against the engine: basic checkmates, king and pawns, rooks, queen and bishops.
+**Endgames** has 21 endings to play against the engine: basic checkmates, king and pawns, rooks, queen and bishops.
 
-![Openings](docs/images/openings.png)
+![Openings](docs/images/en/openings.png)
 
 ### 6. Follow your progress
 
-**Progresso** (Progress) shows your accuracy over time, results by game phase, most common mistakes, strengths, what to improve and a training diary.
+**Progress** shows your accuracy over time, results by game phase, most common mistakes, strengths, what to improve and a training diary.
 
-![Progress page](docs/images/progress.png)
+![Progress page](docs/images/en/progress.png)
 
 ### 7. Make it yours
 
-In **Aparência** (Appearance), choose a dark theme (*Índigo*, *Grafite*), a light one (*Claro*, *Papel*) or *Automático*, which follows your system. The board has six colour sets, and any board works with any theme. The choice is saved per user.
+In **Appearance**, choose a dark theme (*Indigo*, *Graphite*), a light one (*Light*, *Paper*) or *Automatic*, which follows your system. The board has six color sets, and any board works with any theme. The language is chosen here too. These choices are saved per user.
 
-![Appearance page in the light theme](docs/images/themes.png)
+![Appearance page in the light theme](docs/images/en/themes.png)
 
 ### More
 
-- **Your chess.com and Lichess games**: in **Análise** (Analysis), type your username and import your latest games. The coach reviews them, and your mistakes become puzzles. Only the username is sent, and only to the site you pick.
-- **Análise** also has a free board with the engine, and accepts PGN and FEN.
-- **Histórico** (History): every saved game, ready to continue or review.
+- **Your chess.com and Lichess games**: in **Analysis**, type your username and import your latest games. The coach reviews them, and your mistakes become puzzles. Only the username is sent, and only to the site you pick.
+- **Analysis** also has a free board with the engine, and accepts PGN and FEN.
+- **History**: every saved game, ready to continue or review.
+- **About** shows the version, the repository, the license and the credits.
 - **Chess960**: play from a random starting position.
 
 *The screenshots use demonstration games.*
 
 ## Play with a friend
 
-1. In **Jogar > Convidar amigo** (Invite a friend), choose a colour and create the invitation.
-2. Send the link. Both of you must be on the same network. Your friend only needs a browser.
+1. In **Play > Invite a friend**, choose a color and create the invitation.
+2. Send the link. Both of you must be on the same network. Your friend only needs a browser, and sees the game in their own language.
 3. If the Windows firewall asks, allow access on **private networks**.
 
 If the link does not open on the other device, check that you are not on a guest network, as many of them block traffic between devices. The game lives on the host's computer, which must keep the program open. There are no hints or takebacks during the game, but you can review it with the coach afterwards.
@@ -151,6 +152,7 @@ Use the Python from the environment created on the first run: `~/.chess-coach/ve
 python -m unittest                      # tests, using the installed Stockfish
 python scripts/generate_puzzles.py      # adds more puzzles to the pack
 python tests/check_colors.py            # checks contrast in every theme and board
+python scripts/texts.py es             # lists texts with no Spanish translation
 python scripts/build_exe.py             # builds the executable (requires pyinstaller)
 python app/coach_cli.py live            # current position in the terminal
 python app/coach_cli.py fen "<FEN>"     # analyses a position
@@ -168,6 +170,14 @@ python app/coach_cli.py fen "<FEN>"     # analyses a position
 | `app/engine.py` | Stockfish and opponents |
 | `app/content.py` | opponents, openings and endgames |
 | `app/static/` | interface, no build step |
+| `app/static/lang/` | translations, one file per language |
+| `app/opening_names.py` | opening names in each language |
+
+### Translations
+
+The translations are still in progress and have not been reviewed by native speakers. If you find a mistake, [open an issue](https://github.com/xToshiro/chess-coach/issues) or send a pull request with the correction.
+
+The texts are written in Portuguese in the code, and each file in `app/static/lang/` maps them to another language. Parts in braces, such as `{0}` or `{san}`, are filled in by the program and must be kept. To fix a translation, edit the file and reload the page. To add a language, copy one of the files, translate the right-hand side, add the language to `LANGS` in `app/static/i18n.js` and to the tests, and run `python scripts/texts.py` with its code to see what is missing. Opening names stay in English until you add them to `app/opening_names.py`.
 
 ## Credits
 

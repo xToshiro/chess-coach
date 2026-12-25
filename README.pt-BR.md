@@ -6,6 +6,8 @@ Treinador de xadrez que roda no seu computador, do iniciante ao avançado. Você
 
 ![Uma partida com o treinador explicando um erro](docs/images/coach.png)
 
+> A interface está em português, inglês, espanhol, francês e alemão. Ela começa no idioma do seu navegador, e você pode trocar quando quiser em **Aparência**. As traduções ainda estão em andamento e podem ter erros: se achar algum ou quiser melhorá-las, [contribua](#traduções).
+
 ## Por que foi feito
 
 O Chess Coach começou como um projeto pessoal, feito para ajudar o autor a treinar xadrez durante as férias. A ideia é ter um só lugar que feche o ciclo inteiro: jogar, ver o que deu errado e por quê, e depois treinar exatamente aquilo. Ele é gratuito e de código aberto para que qualquer pessoa possa baixar e fazer o mesmo.
@@ -34,9 +36,9 @@ Na versão pelo código, as dependências ficam em `.chess-coach`, na sua pasta 
 
 ## Tutorial
 
-### 1. Escolha seu nível
+### 1. Conte quem você é
 
-Na primeira vez, escolha entre Iniciante, Casual, Intermediário e Avançado. A tela **Início** passa a sugerir um treino diário: problemas, uma abertura e uma partida.
+Na primeira vez, escolha o idioma, seu nome, um avatar, seu nível (Iniciante, Casual, Intermediário ou Avançado) e seu objetivo, que define as metas iniciais. A tela **Início** passa a sugerir um treino diário: problemas, uma abertura e uma partida.
 
 ![Tela inicial](docs/images/home.png)
 
@@ -100,7 +102,7 @@ Escolha o tipo que quer treinar: xeque-mate, ganhar material, **sacrifício**, *
 
 ### 7. Deixe do seu jeito
 
-Em **Aparência**, escolha um tema escuro (Índigo, Grafite), um claro (Claro, Papel) ou o Automático, que segue o do sistema. O tabuleiro tem seis conjuntos de cores, e qualquer um combina com qualquer tema. A escolha fica guardada em cada usuário.
+Em **Aparência**, escolha um tema escuro (Índigo, Grafite), um claro (Claro, Papel) ou o Automático, que segue o do sistema. O tabuleiro tem seis conjuntos de cores, e qualquer um combina com qualquer tema. O idioma também é escolhido ali. As escolhas ficam guardadas em cada usuário.
 
 ![Tela de aparência no tema claro](docs/images/themes.png)
 
@@ -109,6 +111,7 @@ Em **Aparência**, escolha um tema escuro (Índigo, Grafite), um claro (Claro, P
 - **Suas partidas do chess.com e do Lichess:** em **Análise**, escreva seu usuário e importe as últimas partidas. O treinador revisa, e seus erros viram problemas. Só o nome de usuário é enviado, e só para o site escolhido.
 - **Análise** também tem um tabuleiro livre com o motor e aceita PGN e FEN.
 - **Histórico:** todas as partidas salvas, para continuar ou revisar.
+- **Sobre** mostra a versão, o repositório, a licença e os créditos.
 - **Chess960:** jogue a partir de uma posição inicial sorteada.
 
 *As fotos usam partidas de demonstração.*
@@ -149,6 +152,7 @@ Use o Python do ambiente criado na primeira abertura: `~/.chess-coach/venv/bin/p
 python -m unittest                      # testes, usam o Stockfish instalado
 python scripts/generate_puzzles.py      # acrescenta problemas ao pacote
 python tests/check_colors.py            # confere o contraste de cada tema e tabuleiro
+python scripts/texts.py es             # lista os textos sem tradução para o espanhol
 python scripts/build_exe.py             # gera o executável (exige pyinstaller)
 python app/coach_cli.py live            # posição atual no terminal
 python app/coach_cli.py fen "<FEN>"     # analisa uma posição
@@ -166,6 +170,14 @@ python app/coach_cli.py fen "<FEN>"     # analisa uma posição
 | `app/engine.py` | Stockfish e adversários |
 | `app/content.py` | adversários, aberturas e finais |
 | `app/static/` | interface, sem etapa de build |
+| `app/static/lang/` | traduções, um arquivo por idioma |
+| `app/opening_names.py` | nomes das aberturas em cada idioma |
+
+### Traduções
+
+As traduções ainda estão em andamento e não foram revisadas por falantes nativos. Se achar um erro, [abra uma issue](https://github.com/xToshiro/chess-coach/issues) ou envie um pull request com a correção.
+
+Os textos são escritos em português no código, e cada arquivo de `app/static/lang/` leva esses textos para outro idioma. O que está entre chaves, como `{0}` ou `{san}`, é preenchido pelo programa e deve ser mantido. Para corrigir uma tradução, edite o arquivo e recarregue a página. Para acrescentar um idioma, copie um dos arquivos, traduza o lado direito, inclua o idioma em `LANGS`, no `app/static/i18n.js`, e nos testes, e rode `python scripts/texts.py` com o código dele para ver o que falta. Os nomes das aberturas ficam em inglês até entrarem em `app/opening_names.py`.
 
 ## Créditos
 

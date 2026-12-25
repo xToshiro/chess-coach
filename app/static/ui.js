@@ -1,4 +1,5 @@
 // Base comum da tela principal e da tela do convidado.
+import { num, phrase, tr } from "./i18n.js";
 import { parseFen, pieceUrl } from "./board.js";
 
 export const main = document.getElementById("main");
@@ -9,7 +10,6 @@ export const fig = (san, color) => san.replace(/[KQRBN]/g, c => FIGURES["KQRBN".
 export const figs = (sans, color) => sans.map((san, i) => fig(san, i % 2 ? other(color) : color)).join(" ");
 export const COLOR = { white: "brancas", black: "pretas" };
 export const turnOf = fen => (fen.includes(" w ") ? "white" : "black");
-export const num = v => String(v).replace(".", ",");
 export const wait = ms => new Promise(r => setTimeout(r, ms));
 export const prefs = {
   get: (k, d) => { try { return JSON.parse(localStorage.getItem("cc." + k)) ?? d; } catch { return d; } },
@@ -18,19 +18,42 @@ export const prefs = {
 
 // Template que escapa tudo, menos o que já é HTML nosso.
 class Safe { constructor(s) { this.s = s; } toString() { return this.s; } }
-export const esc = v => v instanceof Safe ? v.s : Array.isArray(v) ? v.map(esc).join("") : v == null || v === false ? "" :
-  String(v).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`).replace(/[♔-♞]/g, c => {
+// Valores que são texto passam pela tradução; asIs() e atributos comuns, como value e href, não.
+export const esc = (v, translate = true) => v instanceof Safe ? v.s : Array.isArray(v) ? v.map(x => esc(x, translate)).join("") : v == null || v === false ? "" :
+  String(translate ? tr(v) : v).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`).replace(/[♔-♞]/g, c => {
     const i = FIGURES.indexOf(c);
-    return i < 0 ? c : `<img class="fig" src="/pieces/${i < 5 ? "w" : "b"}${"KQRBN"[i % 5]}.svg" alt="${FIGURE_NAMES[i % 5]} ${i < 5 ? "das brancas" : "das pretas"} ">`;
+    return i < 0 ? c : `<img class="fig" src="/pieces/${i < 5 ? "w" : "b"}${"KQRBN"[i % 5]}.svg" alt="${tr(FIGURE_NAMES[i % 5] + (i < 5 ? " das brancas" : " das pretas"))} ">`;
   });
-export const h = (s, ...v) => new Safe(s.reduce((a, t, i) => a + esc(v[i - 1]) + t));
+export const asIs = v => new Safe(esc(v, false));
+
+// Cada template é lido uma vez: o texto entre as tags e os atributos que alguém lê são traduzidos
+// inteiros, com as lacunas numeradas, para cada idioma poder mudar a ordem das palavras.
+const templates = new WeakMap();
+const READ = /((?:aria-label|title|placeholder|alt)=")([^"]*)"/g;
+function compile(s) {
+  const mark = i => `\u0001${i}\u0002`, parts = [];
+  const push = (text, translate) => text.split(/\u0001(\d+)\u0002/).forEach((p, k) => parts.push(k % 2 ? { i: +p, translate } : p));
+  const read = text => { // {0} do trecho -> lacuna do template
+    const own = [], out = phrase(text.replace(/\u0001(\d+)\u0002/g, (_, i) => `{${own.push(+i) - 1}}`));
+    return out.replace(/\{(\d+)\}/g, (_, k) => mark(own[k]));
+  };
+  for (const piece of s.reduce((a, t, i) => a + mark(i - 1) + t).split(/(<[^>]*>?)/)) {
+    if (piece[0] !== "<") { push(read(piece), true); continue; }
+    piece.split(READ).forEach((p, k) => (k % 3 === 2 ? (push(read(p), true), parts.push('"')) : push(p, false)));
+  }
+  return parts;
+}
+export function h(s, ...v) {
+  if (!templates.has(s)) templates.set(s, compile(s));
+  return new Safe(templates.get(s).map(p => (typeof p === "string" ? p : esc(v[p.i], p.translate))).join(""));
+}
 export const $ = (sel, root = main) => root.querySelector(sel);
 export const put = (el, html) => { el.innerHTML = esc(html); };
 
 let toastTimer;
 export function toast(msg) {
   const t = document.getElementById("toast");
-  t.textContent = msg; t.classList.add("on");
+  t.textContent = tr(msg); t.classList.add("on");
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("on"), 3500);
 }
 
@@ -71,7 +94,7 @@ export function tickClocks(clock) {
     const color = el.dataset.clock, on = clock.running === color;
     const s = Math.max(0, clock[color] - (on ? (performance.now() - clock.got) / 1000 : 0));
     const m = Math.floor(s / 60), hour = Math.floor(m / 60), pad = v => String(v).padStart(2, "0");
-    el.textContent = hour ? `${hour}:${pad(m % 60)}:${pad(Math.floor(s % 60))}` : s < 20 ? `0:${s < 10 ? "0" : ""}${(Math.floor(s * 10) / 10).toFixed(1).replace(".", ",")}` : `${m}:${pad(Math.floor(s % 60))}`;
+    el.textContent = hour ? `${hour}:${pad(m % 60)}:${pad(Math.floor(s % 60))}` : s < 20 ? `0:${s < 10 ? "0" : ""}${num((Math.floor(s * 10) / 10).toFixed(1))}` : `${m}:${pad(Math.floor(s % 60))}`;
     el.classList.toggle("on", on); el.classList.toggle("low", s < 20);
     if (on && s <= 0) return true;
   }

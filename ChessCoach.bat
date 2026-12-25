@@ -8,9 +8,10 @@ call :procurar
 if defined PY goto abrir
 
 echo O Chess Coach precisa do Python 3.9 ou mais novo, e ele nao foi encontrado.
+echo Chess Coach needs Python 3.9 or newer, and it was not found.
 where winget >nul 2>&1 || goto semPython
-choice /c SN /m "Instalar o Python oficial agora"
-if errorlevel 2 goto semPython
+choice /c SYN /m "Instalar o Python oficial agora / Install the official Python now"
+if errorlevel 3 goto semPython
 winget install --id Python.Python.3.13 --exact --source winget --scope user --accept-package-agreements --accept-source-agreements
 call :procurar
 if not defined PY goto semPython
@@ -23,6 +24,7 @@ exit /b
 :semPython
 echo Baixe o Python em https://www.python.org/downloads/ , marque
 echo "Add python.exe to PATH" durante a instalacao e abra este arquivo de novo.
+echo Download Python there, tick that box during setup and open this file again.
 start "" https://www.python.org/downloads/
 pause
 exit /b 1

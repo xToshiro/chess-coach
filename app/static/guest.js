@@ -1,6 +1,7 @@
 // Tela de quem foi convidado para uma partida na rede local.
+import { LANGS, lang, list, setLang, tr, tx } from "./i18n.js";
 import { Board, parseFen, pieceUrl } from "./board.js";
-import { $, clockTag, COLOR, evalBar, fig, h, main, material, moveSound, other, prefs, put, sound, tickClocks, toast, wait } from "./ui.js";
+import { $, asIs, clockTag, COLOR, evalBar, fig, h, main, material, moveSound, other, prefs, put, sound, tickClocks, toast, wait } from "./ui.js";
 
 const dialog = document.getElementById("dialog");
 let token = prefs.get("guest", ""), game = null;
@@ -22,7 +23,9 @@ function joinPage(message = "") {
     ${message ? h`<p class="empty" role="alert">${message}</p>` : ""}
     <label>Seu nome<input type="text" name="name" maxlength="24" value="${prefs.get("name", "")}" required></label>
     <label>Código da partida<input type="text" name="code" maxlength="6" value="${location.hash.slice(1)}" autocapitalize="characters" autocomplete="off" required></label>
-    <button class="primary big">Entrar</button></form>`);
+    <button class="primary big">Entrar</button>
+    <label>Idioma<select id="lang">${Object.entries(LANGS).map(([id, n]) => h`<option value="${id}" lang="${id}" ${id === lang ? "selected" : ""}>${asIs(n)}</option>`)}</select></label></form>`);
+  $("#lang").onchange = e => setLang(e.target.value);
   $("form").onsubmit = async e => {
     e.preventDefault();
     const f = Object.fromEntries(new FormData(e.target));
@@ -68,7 +71,7 @@ function draw() {
   const { s, ply } = game, m = ply ? s.moves[ply - 1] : null, fen = fenNow(), end = ply === s.moves.length;
   const turn = fen.includes(" w ") ? "white" : "black";
   const check = end ? s.position.check : m && /[+#]/.test(m.san) ? Object.entries(parseFen(fen)).find(([, c]) => c === turn[0] + "K")[0] : null;
-  game.board.set({ fen, legal: end ? { ...s.position.legal } : {}, orientation: game.side, last: m?.uci, check, label: `Vez das ${COLOR[turn]}.` + (m ? ` Último lance: ${m.san}.` : "") });
+  game.board.set({ fen, legal: end ? { ...s.position.legal } : {}, orientation: game.side, last: m?.uci, check, label: tx`Vez das ${COLOR[turn]}.` + (m ? tx` Último lance: ${m.san}.` : "") });
   const strip = color => {
     const { taken, diff } = material(fen, color), mine = color === s.color, active = s.status === "active" && end && turn === color;
     return h`<img class="avatar" src="${pieceUrl(color[0] + "K")}" alt=""><strong>${mine ? "Você" : s.names.host}</strong><span class="muted small">${COLOR[color]}</span><span class="captured">${taken}</span>${diff > 0 ? h`<span class="muted small">+${diff}</span>` : ""}
@@ -94,13 +97,13 @@ function drawBar(fen) {
 
 function drawSide() {
   const { s, ply } = game, side = $("#side"), o = s.outcome, foe = s.names.host, active = s.status === "active";
-  const result = o && (o.winner === null ? "Empate" : o.winner === s.color ? "Você venceu" : `${foe} venceu`) + ` por ${o.reason}`;
+  const result = o && (o.winner === null ? tx`Empate por ${o.reason}` : o.winner === s.color ? tx`Você venceu por ${o.reason}` : tx`${foe} venceu por ${o.reason}`);
   const cells = [];
   s.moves.forEach((m, i) => {
     if (i % 2 === 0) cells.push(h`<span>${i / 2 + 1}.</span>`);
     cells.push(h`<button data-ply="${i + 1}" ${i + 1 === ply ? h`aria-current="true"` : ""}>${fig(m.san, m.color)}</button>`);
   });
-  put(side, h`<header><h2>${result || `Partida com ${foe}`}</h2>${s.label || s.opening ? h`<p class="muted small">${[s.label, s.opening && `${s.opening.eco} ${s.opening.name}`].filter(Boolean).join(". ")}</p>` : ""}</header>
+  put(side, h`<header><h2>${result || tx`Partida com ${foe}`}</h2>${s.label || s.opening ? h`<p class="muted small">${[s.label && list(s.label.split(", ")), s.opening && `${s.opening.eco} ${tr(s.opening.name)}`].filter(Boolean).join(". ")}</p>` : ""}</header>
     <div class="scroll">
       ${active && s.draw === other(s.color) ? h`<div class="block"><p><strong>${foe} propõe empate.</strong> Se não quiser, continue jogando.</p><div class="row"><button class="primary" data-a="draw">Aceitar empate</button></div></div>` : ""}
       ${active && s.draw === s.color ? h`<div class="block"><p>Você propôs empate. Esperando ${foe} responder.</p></div>` : ""}
