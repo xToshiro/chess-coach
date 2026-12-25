@@ -455,7 +455,7 @@ async function explorerPage(line) {
     put($("#top"), h`<strong>${d.opening ? d.opening.name : moves.length ? "Fora das aberturas conhecidas" : "Posição inicial"}</strong>`);
     put($("#side"), h`<header><h1 class="h2">Explorador de mestres</h1><p class="muted small">${moves.length ? d.san.map((s, i) => (i % 2 ? "" : i / 2 + 1 + ". ") + fig(s, i % 2 ? "black" : "white")).join(" ") : "Faça um lance no tabuleiro ou escolha um da lista."}</p></header>
       <div class="scroll">
-        ${d.error ? h`<div class="block"><p role="alert">${d.error}</p><div class="row"><button id="again">Tentar de novo</button></div></div>` : !m.total ? h`<div class="block"><p class="muted">Nenhuma partida de mestre chegou a esta posição.</p></div>` : h`
+        ${d.error ? h`<div class="block"><p role="alert">${d.error}</p><div class="row"><button id="again">Tentar de novo</button></div></div>` : !m ? h`<div class="block"><p class="muted" role="status">Buscando partidas de mestres...</p></div>` : !m.total ? h`<div class="block"><p class="muted">Nenhuma partida de mestre chegou a esta posição.</p></div>` : h`
         <div class="block"><p>${m.total === 1 ? "1 partida de mestre nesta posição." : tx`${many(m.total)} partidas de mestres nesta posição.`}</p>${bar(m)}<p class="muted small">Vitórias das brancas, empates e vitórias das pretas.</p></div>
         <div class="block exp">${m.moves.map(x => h`<button data-m="${x.uci}"><b>${fig(x.san, turn)}</b><span class="num small muted">${many(x.total)}</span>${bar(x)}</button>`)}</div>
         ${m.games.length ? h`<div class="block"><h2 class="h3">Partidas de destaque</h2><ul class="games">${m.games.map(g => h`<li><a href="https://lichess.org/import/master/${g.id}/white" target="_blank" rel="noopener">${asIs(g.white.name)} (${g.white.rating}) x ${asIs(g.black.name)} (${g.black.rating})</a> <span class="muted small">${g.winner === "white" ? "1-0" : g.winner === "black" ? "0-1" : "½-½"}, ${g.year}</span></li>`)}</ul></div>` : ""}`}
@@ -480,6 +480,8 @@ async function explorerPage(line) {
       if (f) start({ kind: "play", bot: +f.bot, color: f.color, coach: true, moves });
     });
   };
+  // A posição aparece logo; as partidas podem demorar, se vierem do Lichess.
+  try { d = await api("/explorer?quick=true&play=" + moves.join(",")); draw(); } catch { /* o endereço tem um lance ilegal, e go avisa */ }
   await go(moves);
   if (!d) await go([]);
 }
@@ -844,6 +846,7 @@ class Screen {
     return this.run(async () => {
       const fen = this.fenAt(this.ply), color = this.s.color || turnOf(fen);
       this.reading = { ...await api("/explain", { fen, color, chess960: !!this.s.chess960, you: !!this.s.color }), of: this.s.color ? "" : tx` das ${COLOR[color]}` };
+      this.hint = null; this.arrows = []; // a dica aberta esconderia a explicação
     });
   }
   undo() {

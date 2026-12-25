@@ -576,6 +576,9 @@ class ExplorerTest(unittest.TestCase):
             for _ in range(2):
                 r = srv.api_explorer("e2e4,e7e5")
             get.assert_called_once()
+            quick = srv.api_explorer("d2d4", quick=True)
+            get.assert_called_once()
+            self.assertEqual((quick["masters"], quick["error"], quick["san"]), (None, "", ["d4"]))
             self.assertTrue(get.call_args.args[0].endswith("&play=e2e4,e7e5"))
         self.assertEqual((r["san"], r["masters"]["total"], r["masters"]["moves"][0]["total"]), (["e4", "e5"], 10, 9))
         with self.assertRaises(HTTPException):

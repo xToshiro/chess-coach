@@ -98,7 +98,7 @@ def user_from_cookie(headers: Dict[bytes, bytes]) -> Optional[str]:
     return store.pick_user(cookie_parser(headers.get(b"cookie", b"").decode("latin-1")).get(USER_COOKIE))
 
 
-app = FastAPI(title="Chess Coach", version="2.6.0", lifespan=lifespan)
+app = FastAPI(title="Chess Coach", version="2.6.1", lifespan=lifespan)
 app.add_middleware(UserContext, pick=user_from_cookie)
 # Só aceita acesso desta máquina, mesmo se outro site tentar apontar para cá.
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
@@ -908,7 +908,7 @@ def api_rival_download(key: str) -> Dict[str, Any]:
 
 
 @app.get("/api/explorer")
-def api_explorer(play: str = "") -> Dict[str, Any]:
+def api_explorer(play: str = "", quick: bool = False) -> Dict[str, Any]:
     """Posição depois dos lances e o que os mestres jogaram nela."""
     moves = [m for m in play.split(",") if m][:60]
     board = chess.Board()
@@ -921,6 +921,8 @@ def api_explorer(play: str = "") -> Dict[str, Any]:
             raise bad("Lance ilegal na sequência.")
     out = {"moves": moves, "san": line, "position": position(board), "opening": eco_db.lookup_history(moves),
            "book": polyglot_mgr.lookup(board), "masters": None, "error": ""}
+    if quick:  # só a posição, para mostrar enquanto as partidas são buscadas
+        return out
     try:
         out["masters"] = explorer.masters(board)
     except online.OnlineError as exc:
