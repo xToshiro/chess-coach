@@ -21,7 +21,7 @@ Na página de [Releases](https://github.com/xToshiro/chess-coach/releases/latest
 - **`ChessCoachSetup.exe`** (recomendado): instalador. Você escolhe onde instalar, onde guardar suas partidas, os atalhos, se é só para você ou para todos do computador, a cópia no OneDrive e o aviso de versão nova.
 - **`ChessCoach.exe`**: o programa avulso, sem instalação. Basta dar dois cliques.
 
-> **Use o instalador por enquanto.** O Microsoft Defender pode bloquear o `ChessCoach.exe` avulso da versão 2.8.2 (`Wacatac`, com final `!ml`). Acreditamos que seja um falso positivo: o arquivo é gerado pelo GitHub a partir deste código e está em análise na Microsoft desde 25/12/2026, ainda sem resposta. O projeto também pretende pedir uma [assinatura digital](#política-de-assinatura-de-código). Até lá, avisos assim podem aparecer. Não desligue o antivírus para usar o programa.
+> **Sobre alarmes falsos.** O Microsoft Defender chegou a bloquear o `ChessCoach.exe` da versão 2.8.2. A Microsoft analisou o arquivo em 25/12/2026, concluiu que não é malware e removeu a detecção. Se ele ainda for bloqueado, atualize o Defender e baixe de novo. Como os arquivos ainda não têm [assinatura digital](#política-de-assinatura-de-código), versões novas e outros antivírus podem voltar a dar alarme falso. Não desligue o antivírus: [avise aqui](https://github.com/xToshiro/chess-coach/issues).
 
 Os arquivos não têm assinatura digital, então o Windows pode mostrar o aviso "O Windows protegeu o computador". Se você baixou desta página, escolha **Mais informações > Executar assim mesmo**.
 
