@@ -1,4 +1,4 @@
-# Ao enviar uma tag como v2.1.0, gera o executável do Windows e o publica em Releases.
+# Ao enviar uma tag como v2.1.0, gera o executável e o instalador do Windows e os publica em Releases.
 name: release
 on:
   push:
@@ -15,7 +15,13 @@ jobs:
           python-version: "3.13"
       - run: pip install -r requirements.txt pyinstaller
       - run: python scripts/build_exe.py
-      - run: gh release create ${{ github.ref_name }} dist/ChessCoach.exe --title "Chess Coach ${{ github.ref_name }}" --generate-notes
+      - run: python scripts/build_setup.py
+      # A chave é opcional: Settings > Secrets and variables > Actions > VT_API_KEY.
+      - run: python scripts/verify_files.py dist/ChessCoachSetup.exe dist/ChessCoach.exe
+        env:
+          VT_API_KEY: ${{ secrets.VT_API_KEY }}
+          PYTHONUTF8: "1"
+      - run: gh release create ${{ github.ref_name }} dist/ChessCoachSetup.exe dist/ChessCoach.exe dist/SHA256SUMS.txt --notes-file dist/NOTAS.md --title "Chess Coach ${{ github.ref_name }}" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

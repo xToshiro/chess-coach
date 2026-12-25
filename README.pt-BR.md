@@ -16,9 +16,22 @@ O Chess Coach começou como um projeto pessoal, feito para ajudar o autor a trei
 
 ### Windows, do jeito fácil
 
-Baixe o `ChessCoach.exe` na página de [Releases](https://github.com/xToshiro/chess-coach/releases/latest) e dê dois cliques. Não precisa de Python.
+Na página de [Releases](https://github.com/xToshiro/chess-coach/releases/latest) há dois arquivos. Nenhum precisa de Python.
 
-O arquivo não tem assinatura digital, então o Windows pode mostrar o aviso "O Windows protegeu o computador". Se você baixou desta página, escolha **Mais informações > Executar assim mesmo**.
+- **`ChessCoachSetup.exe`** (recomendado): instalador. Você escolhe onde instalar, onde guardar suas partidas, os atalhos, se é só para você ou para todos do computador, a cópia no OneDrive e o aviso de versão nova.
+- **`ChessCoach.exe`**: o programa avulso, sem instalação. Basta dar dois cliques.
+
+Os arquivos não têm assinatura digital, então o Windows pode mostrar o aviso "O Windows protegeu o computador". Se você baixou desta página, escolha **Mais informações > Executar assim mesmo**.
+
+#### Conferir o download
+
+Cada versão traz a hash SHA-256 dos arquivos, em `SHA256SUMS.txt` e nas notas da versão. Para calcular a do arquivo que você baixou, use no PowerShell:
+
+```powershell
+Get-FileHash .\ChessCoachSetup.exe
+```
+
+Se o resultado for igual, o arquivo é o que o GitHub gerou. Quando houver um link do VirusTotal nas notas, ele abre o relatório daquele mesmo arquivo. Um ou outro antivírus pode dar alarme falso em programas sem assinatura.
 
 ### Pelo código (Windows, Linux e macOS)
 
@@ -140,12 +153,29 @@ A precisão e a classificação dos lances são estimativas próprias, baseadas 
 
 ## Atualizar
 
-Ao abrir, o programa pergunta ao GitHub qual é a última versão e avisa no **Início** se houver uma mais nova. Em **Sobre**, dá para procurar na hora. Nenhum dado seu é enviado, e nada é baixado sozinho.
+Ao abrir, o programa pergunta ao GitHub qual é a última versão e avisa no **Início** se houver uma mais nova. Em **Sobre**, dá para procurar na hora. Suas partidas e seu perfil não são enviados, e a versão nova não é baixada sozinha. Dá para desligar o aviso no **Sobre**.
 
-- **Com o `.exe`:** baixe o novo, feche o programa e coloque o arquivo no lugar do antigo.
+- **Com o instalador:** baixe o novo, feche o programa e instale por cima. Suas escolhas são lembradas.
+- **Com o `ChessCoach.exe`:** baixe o novo, feche o programa e coloque o arquivo no lugar do antigo.
 - **Pelo código:** use `git pull`, ou baixe o ZIP de novo e copie sua pasta `games/` para a nova.
 
 Suas partidas continuam salvas.
+
+## Onde ficam seus dados
+
+O **Sobre** mostra a pasta e tem um botão para abri-la.
+
+| Como você usa | Pasta |
+| --- | --- |
+| Instalador | `Documentos\Chess Coach`, ou a que você escolher |
+| `ChessCoach.exe` avulso | `.chess-coach\games`, na sua pasta de usuário |
+| Pelo código | `games/`, na pasta do projeto |
+
+Se você já usava o programa avulso, o instalado traz uma cópia das suas partidas na primeira abertura. Os motores e os livros baixados ficam em `.chess-coach`, fora de Documentos, para não ocupar seu OneDrive.
+
+**Cópia no OneDrive:** se a pasta já estiver no OneDrive, ela é sincronizada pelo Windows. Se não, ligue a cópia diária no instalador ou no **Sobre**; cada cópia traz o histórico inteiro, e as 7 mais recentes ficam em `Chess Coach\backup`. Para recuperar, feche o programa e extraia o `.zip` na pasta dos seus dados.
+
+**Suas partidas não têm prazo:** ficam guardadas até você apagar. **Desinstalar** também não as apaga.
 
 ## Livros de abertura (opcional)
 
@@ -169,6 +199,8 @@ python scripts/generate_puzzles.py      # acrescenta problemas ao pacote
 python tests/check_colors.py            # confere o contraste de cada tema e tabuleiro
 python scripts/texts.py es             # lista os textos sem tradução para o espanhol
 python scripts/build_exe.py             # gera o executável (exige pyinstaller)
+python scripts/build_setup.py           # gera o instalador do Windows (exige Inno Setup 6)
+python scripts/verify_files.py <arquivos> # hashes e links do VirusTotal, usado ao publicar
 python app/coach_cli.py live            # posição atual no terminal
 python app/coach_cli.py fen "<FEN>"     # analisa uma posição
 ```
@@ -187,6 +219,7 @@ python app/coach_cli.py fen "<FEN>"     # analisa uma posição
 | `app/explorer.py` | partidas de mestres do Lichess (as que vêm prontas são feitas com `scripts/build_masters.py`) |
 | `app/lessons.py` | lições guiadas |
 | `app/installer.py` | download do Stockfish |
+| `app/paths.py`, `app/prefs.py` | pastas dos dados, preferências e cópia no OneDrive |
 | `app/content.py` | adversários, aberturas e finais |
 | `app/static/` | interface, sem etapa de build |
 | `app/static/lang/` | traduções, um arquivo por idioma |
@@ -197,6 +230,19 @@ python app/coach_cli.py fen "<FEN>"     # analisa uma posição
 As traduções ainda estão em andamento e não foram revisadas por falantes nativos. Se achar um erro, [abra uma issue](https://github.com/xToshiro/chess-coach/issues) ou envie um pull request com a correção.
 
 Os textos são escritos em português no código, e cada arquivo de `app/static/lang/` leva esses textos para outro idioma. O que está entre chaves, como `{0}` ou `{san}`, é preenchido pelo programa e deve ser mantido. Para corrigir uma tradução, edite o arquivo e recarregue a página. Para acrescentar um idioma, copie um dos arquivos, traduza o lado direito, inclua o idioma em `LANGS`, no `app/static/i18n.js`, e nos testes, e rode `python scripts/texts.py` com o código dele para ver o que falta. Os nomes das aberturas ficam em inglês até entrarem em `app/opening_names.py`.
+
+## Política de privacidade
+
+O programa não tem conta, propaganda nem rastreamento, e o autor não recebe seus dados. A [política de privacidade](PRIVACY.pt-BR.md) lista cada uso da internet.
+
+## Política de assinatura de código
+
+Os arquivos ainda **não são assinados**. O projeto pretende pedir a assinatura gratuita para código aberto da [SignPath Foundation](https://signpath.org/). Estas são as regras adotadas:
+
+- Os arquivos publicados são gerados pelo [GitHub Actions](.github/workflows/release.yml), a partir do código deste repositório. Nada é compilado à mão.
+- Autor, revisor e aprovador: [@xToshiro](https://github.com/xToshiro). Contribuições de outras pessoas são revisadas antes de entrar.
+- Cada versão precisa da aprovação do responsável antes de ser assinada.
+- Só são assinados os arquivos deste projeto. Os motores e os livros são de terceiros e não acompanham o programa.
 
 ## Créditos
 

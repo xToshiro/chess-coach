@@ -6,10 +6,12 @@ import os
 import re
 import socket
 import tempfile
+import time
 import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -21,8 +23,8 @@ import chess.polyglot  # noqa: E402
 from fastapi import HTTPException  # noqa: E402
 
 import iniciar  # noqa: E402
-from app import books, bookstore, coach, content, engine, explorer, installer, lan, lessons, online, rating, rivals, server as srv, store, updates  # noqa: E402
-from scripts import tactics, texts  # noqa: E402
+from app import books, bookstore, coach, content, engine, explorer, installer, lan, lessons, online, paths, prefs, rating, rivals, server as srv, store, updates  # noqa: E402
+from scripts import tactics, texts, verify_files  # noqa: E402
 from tests import check_colors  # noqa: E402
 
 
@@ -430,10 +432,11 @@ class OnlineTest(unittest.TestCase):
 
 
 class UpdateTest(unittest.TestCase):
-    def ask(self, answer, current="2.9.0", now=True, exe=False):
+    def ask(self, answer, current="2.9.0", now=True, exe=False, setup=None):
         res = mock.MagicMock()
         res.__enter__.return_value.read.return_value = json.dumps(answer).encode()
-        with mock.patch.object(installer, "open_url", return_value=res) as self.get, mock.patch.object(updates, "FROZEN", exe):
+        with mock.patch.object(installer, "open_url", return_value=res) as self.get, mock.patch.object(updates, "FROZEN", exe), \
+                mock.patch.object(updates, "INSTALL", setup or {}):
             return updates.check(current, now)
 
     def setUp(self):
@@ -450,7 +453,10 @@ class UpdateTest(unittest.TestCase):
 
     def test_exe_waits_for_the_file(self):
         self.assertFalse(self.ask({"tag_name": "v3.0.0", "assets": []}, exe=True)["newer"])
-        self.assertTrue(self.ask({"tag_name": "v3.0.0", "assets": [{"name": "ChessCoach.exe"}]}, exe=True)["newer"])
+        exe = {"tag_name": "v3.0.0", "assets": [{"name": "ChessCoach.exe"}]}
+        self.assertTrue(self.ask(exe, exe=True)["newer"])
+        got = self.ask(exe, exe=True, setup={"data": "documents"})  # o instalado espera o instalador
+        self.assertEqual((got["newer"], got["latest"]), (False, "2.9.0"))
 
     def test_no_answer_is_not_an_update(self):
         for answer in ({}, [], {"tag_name": "<b>9.9.9</b>", "assets": []}, {"message": "rate limit"}):
@@ -460,6 +466,135 @@ class UpdateTest(unittest.TestCase):
 
     def test_version_of_the_program_is_a_number(self):
         self.assertTrue(updates.number(srv.app.version))
+
+
+class ReleaseFilesTest(unittest.TestCase):
+    def run_it(self, key, **answer):
+        folder = Path(tempfile.mkdtemp())
+        (folder / "a.exe").write_bytes(b"abc")
+        res = mock.MagicMock()
+        res.__enter__.return_value.read.return_value = b'{"data": {"id": "x"}}'
+        with mock.patch.object(verify_files.urllib.request, "urlopen", **(answer or {"return_value": res})) as send, mock.patch("builtins.print"):
+            verify_files.main([str(folder / "a.exe")], key)
+        return send, (folder / "SHA256SUMS.txt").read_text(), (folder / "NOTAS.md").read_text(encoding="utf-8")
+
+    def test_hashes_and_report(self):
+        digest = hashlib.sha256(b"abc").hexdigest()
+        send, sums, notes = self.run_it("")
+        send.assert_not_called()
+        self.assertEqual(sums, f"{digest}  a.exe\n")
+        self.assertNotIn("virustotal.com", notes)
+        send, _, notes = self.run_it("segredo")
+        self.assertIn(b"\r\n\r\nabc\r\n--", send.call_args.args[0].data)
+        self.assertIn(verify_files.REPORT + digest, notes)
+        self.assertNotIn("segredo", notes)
+        _, sums, notes = self.run_it("segredo", side_effect=OSError("fora do ar"))
+        self.assertIn(digest, sums)
+        self.assertNotIn("virustotal.com", notes)
+
+
+class DataFolderTest(unittest.TestCase):
+    """Onde o programa instalado guarda os dados, as preferências e a cópia no OneDrive."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.home, self.docs, self.drive = (self.dir / n for n in ("home", "docs", "drive"))
+        for path in (self.home, self.docs, self.drive):
+            path.mkdir()
+        env = {k: v for k, v in os.environ.items() if not k.startswith("OneDrive")}
+        for patch in (
+            mock.patch.multiple(paths, FROZEN=True, HOME_DIR=self.home, CONFIG_PATH=self.home / "config.json", _BESIDE=self.dir / "app",
+                                INSTALL={}, DATA_DIR=self.docs / "Chess Coach", documents=lambda: self.docs),
+            mock.patch.dict(os.environ, {**env, "OneDrive": str(self.drive)}, clear=True),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def games(self, folder, name="20260101-120000-abcdef"):
+        (folder / "sessions").mkdir(parents=True, exist_ok=True)
+        (folder / "sessions" / f"{name}.json").write_text("{}", encoding="utf-8")
+        (folder / "mestres.db").write_text("cache", encoding="utf-8")
+
+    def test_where_the_data_goes(self):
+        docs = self.docs / "Chess Coach"
+        self.assertEqual(paths.locate({}), (self.home / "games", self.home, None))
+        self.assertEqual(paths.locate({"data": "documents"}), (docs, self.home, None))
+        self.assertEqual(paths.locate({"data": "program"}), (self.dir / "app" / "games", self.dir / "app", None))
+        self.assertEqual(paths.locate({"data": str(self.dir / "x")}), (self.dir / "x", self.home, None))
+
+    def test_old_games_come_along_once(self):
+        docs = self.docs / "Chess Coach"
+        self.games(self.home / "games")
+        paths.locate({"data": "documents"})
+        self.assertEqual([p.name for p in docs.iterdir()], ["sessions"])  # sem o que dá para baixar de novo
+        self.assertTrue(paths.has_data(self.home / "games"))  # o original continua lá
+        self.games(self.home / "games", "20260102-120000-abcdef")
+        paths.locate({"data": "documents"})
+        self.assertEqual(len(list((docs / "sessions").iterdir())), 1)
+        # Ao escolher outra pasta, vem a usada por último.
+        prefs._save(data=str(docs))
+        paths.locate({"data": str(self.dir / "nova")})
+        self.assertEqual(len(list((self.dir / "nova" / "sessions").iterdir())), 1)
+
+    def test_blocked_folder(self):
+        blocked = self.dir / "arquivo"
+        blocked.write_text("", encoding="utf-8")
+        self.assertEqual(paths.locate({"data": str(blocked)}), (self.home / "games", self.home, blocked))
+
+    def test_preferences(self):
+        self.assertEqual((prefs.get("updates"), prefs.get("backup")), (True, False))
+        with mock.patch.object(paths, "INSTALL", {"updates": False, "backup": True}):
+            self.assertEqual((prefs.get("updates"), prefs.get("backup")), (False, True))
+            prefs.put("updates", True)
+            self.assertTrue(prefs.get("updates"))
+        with mock.patch.object(paths, "INSTALL", {"updates": True}):
+            prefs.put("updates", False)
+            self.assertFalse(prefs.get("updates"))
+        # Escolher outra coisa ao instalar de novo vale mais do que a escolha antiga.
+        with mock.patch.object(paths, "INSTALL", {"updates": False}):
+            prefs.put("updates", True)
+        with mock.patch.object(paths, "INSTALL", {"updates": True}):
+            self.assertTrue(prefs.get("updates"))
+        paths.CONFIG_PATH.write_text("quebrado", encoding="utf-8")
+        self.assertTrue(prefs.get("updates"))
+
+    def test_no_question_when_off(self):
+        prefs.put("updates", False)
+        with mock.patch.object(updates, "latest", return_value="99.0.0") as ask, mock.patch.object(updates, "_found", (0, None)):
+            self.assertFalse(updates.check("2.0.0")["newer"])
+            ask.assert_not_called()
+            self.assertTrue(updates.check("2.0.0", now=True)["newer"])
+
+    def test_copy_in_onedrive(self):
+        self.assertIsNone(prefs.backup())  # ainda não há partidas
+        self.games(paths.DATA_DIR)
+        first = prefs.backup()
+        with zipfile.ZipFile(first) as pack:
+            self.assertEqual(pack.namelist(), ["sessions/20260101-120000-abcdef.json"])
+        self.assertIsNone(prefs.backup())  # nada mudou
+        for day in range(1, 10):
+            old = first.with_name(first.name[:-14] + f"2020-01-{day:02}.zip")
+            old.write_text("", encoding="utf-8")
+        other = first.with_name("chess-coach-outro-2020-01-01.zip")
+        other.write_text("", encoding="utf-8")
+        later = time.time() + 60
+        os.utime(paths.DATA_DIR / "sessions" / "20260101-120000-abcdef.json", (later, later))
+        self.assertEqual(prefs.backup(), first)
+        self.assertEqual((len(prefs.copies()), prefs.copies()[-1], other.exists()), (prefs.KEEP, first, True))
+        with mock.patch.object(paths, "DATA_DIR", self.drive / "Documents" / "Chess Coach"):
+            self.assertTrue(prefs.synced())
+            self.games(paths.DATA_DIR)
+            self.assertIsNone(prefs.backup())  # já está no OneDrive
+
+    def test_installer_speaks_every_language(self):
+        folder = Path(__file__).resolve().parent.parent / "scripts" / "installer"
+        lines = (folder / "texts.iss").read_text(encoding="utf-8-sig").splitlines()
+        keys = {l: {x.split("=")[0][3:] for x in lines if x.startswith(l + ".")} for l in ("en", "pt", "es", "fr", "de")}
+        used = set(re.findall(r"CustomMessage\('(\w+)'\)|\{cm:(\w+)\}", (folder / "setup.iss").read_text(encoding="utf-8-sig")))
+        for lang in keys:
+            self.assertEqual(keys[lang], keys["en"])
+            self.assertTrue({a or b for a, b in used} <= keys[lang])
+            self.assertIn("PRIVACY", (folder / f"info.{lang}.txt").read_text(encoding="utf-8-sig"))
 
 
 class FirstRunTest(unittest.TestCase):

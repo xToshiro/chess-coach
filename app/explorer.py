@@ -18,11 +18,11 @@ from typing import Any, Dict, List, Optional
 import chess
 
 from app import online
-from app.paths import DATA_DIR
+from app.paths import CACHE_DIR
 
 URL = "https://explorer.lichess.org/masters?moves=15&topGames=6&play="
 PACK_PATH = Path(__file__).resolve().parent / "data" / "masters.json"
-SAVED_PATH = DATA_DIR / "mestres.db"
+SAVED_PATH = CACHE_DIR / "mestres.db"
 FRESH = 90 * 24 * 3600  # depois disso, pergunta de novo se houver internet
 _pack: Optional[Dict[str, Any]] = None
 _lock = threading.Lock()  # o Lichess pede uma consulta por vez

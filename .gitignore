@@ -11,3 +11,4 @@ books/polyglot/
 # Gerado por scripts/build_exe.py
 dist/
 /ChessCoach.exe
+/ChessCoachSetup.exe

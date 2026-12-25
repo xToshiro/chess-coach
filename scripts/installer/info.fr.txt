@@ -1,0 +1,25 @@
+﻿À PROPOS DE CHESS COACH
+
+Un entraîneur d'échecs gratuit et open source. Il fonctionne sur cet ordinateur et s'ouvre dans votre navigateur.
+
+CONDITIONS
+
+- La licence est la GPL-3.0, affichée à la page précédente. Vous pouvez utiliser, étudier, modifier et partager le programme.
+- Le programme est fourni sans garantie.
+- Les livres d'ouvertures et les autres moteurs sont facultatifs, appartiennent à leurs auteurs et ont leurs propres licences.
+
+INTERNET
+
+- Au premier démarrage, le programme télécharge depuis GitHub le moteur Stockfish (environ 100 Mo sur le disque).
+- Les livres d'ouvertures et les autres moteurs ne sont téléchargés que si vous le demandez.
+- Au démarrage, il demande à GitHub s'il existe une nouvelle version. Vous pouvez désactiver cela ici ou plus tard, dans À propos.
+- L'explorateur de maîtres demande à Lichess les positions absentes de cet ordinateur, en envoyant seulement les coups de l'échiquier.
+- L'importation de parties interroge Lichess ou chess.com avec le nom d'utilisateur que vous saisissez.
+- Il n'y a ni compte, ni publicité, ni suivi. Vos parties et votre profil ne sont pas envoyés à l'auteur.
+
+VOS PARTIES
+
+- Elles restent dans un dossier que vous choisissez. La copie dans OneDrive est facultative et va seulement sur votre compte.
+- La désinstallation n'efface pas vos parties.
+
+Politique de confidentialité complète (en anglais) : https://github.com/xToshiro/chess-coach/blob/main/PRIVACY.md

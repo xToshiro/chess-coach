@@ -7,8 +7,8 @@ import threading
 import time
 from typing import Any, Dict, Optional, Tuple
 
-from app import installer
-from app.paths import FROZEN
+from app import installer, prefs
+from app.paths import FROZEN, INSTALL
 
 LATEST = "https://api.github.com/repos/xToshiro/chess-coach/releases/latest"
 FRESH = 24 * 3600
@@ -23,25 +23,32 @@ def number(version: str) -> Tuple[int, ...]:
     return tuple(map(int, m.groups())) if m else ()
 
 
-def latest() -> Optional[str]:
+def latest(current: str) -> Optional[str]:
     """A última versão publicada, ou None se não deu para saber."""
     try:
         with installer.open_url(LATEST, timeout=8) as res:
             data = json.loads(res.read(1 << 20))
         found = number(str(data["tag_name"]))
-        # O executável entra na página um pouco depois da versão.
-        if not found or FROZEN and not any(a["name"] == "ChessCoach.exe" for a in data["assets"]):
+        if not found:
             return None
+        # Os arquivos entram na página um pouco depois da versão.
+        file = "ChessCoachSetup.exe" if INSTALL else "ChessCoach.exe"
+        if FROZEN and found > number(current) and not any(a["name"] == file for a in data["assets"]):
+            return current
         return ".".join(map(str, found))
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
 
 def check(current: str, now: bool = False) -> Dict[str, Any]:
+    """Com o aviso desligado, só pergunta quando a pessoa pede (`now`)."""
     global _found
+    kind = "installed" if INSTALL else "exe" if FROZEN else "source"
+    if not now and not prefs.get("updates"):
+        return {"current": current, "latest": None, "newer": False, "kind": kind}
     with _lock:
         if now or time.monotonic() >= _found[0]:
-            version = latest()
+            version = latest(current)
             _found = (time.monotonic() + (FRESH if version else RETRY), version)
         version = _found[1]
-    return {"current": current, "latest": version, "newer": bool(version) and number(version) > number(current), "exe": FROZEN}
+    return {"current": current, "latest": version, "newer": bool(version) and number(version) > number(current), "kind": kind}

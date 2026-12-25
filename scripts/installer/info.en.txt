@@ -1,0 +1,25 @@
+﻿ABOUT CHESS COACH
+
+A free, open source chess trainer. It runs on this computer and opens in your browser.
+
+TERMS
+
+- The license is the GPL-3.0, shown on the previous page. You may use, study, change and share the program.
+- The program comes with no warranty.
+- The opening books and the other engines are optional, belong to their authors and have their own licenses.
+
+INTERNET
+
+- The first time it opens, the program downloads the Stockfish engine (about 100 MB on disk) from GitHub.
+- Opening books and other engines are downloaded only if you ask.
+- When opening, it asks GitHub whether there is a new version. You can turn this off in this installer or later, in About.
+- The master explorer asks Lichess for positions that are not on this computer, sending only the moves on the board.
+- Importing online games asks Lichess or chess.com for the username you type.
+- There is no account, advertising or tracking. Your games and profile are not sent to the author.
+
+YOUR GAMES
+
+- They stay in a folder that you choose. The copy in OneDrive is optional and goes only to your own account.
+- Uninstalling does not delete your games.
+
+Full privacy policy: https://github.com/xToshiro/chess-coach/blob/main/PRIVACY.md

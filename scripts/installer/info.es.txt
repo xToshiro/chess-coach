@@ -1,0 +1,25 @@
+﻿ACERCA DE CHESS COACH
+
+Un entrenador de ajedrez gratuito y de código abierto. Funciona en este ordenador y se abre en tu navegador.
+
+TÉRMINOS
+
+- La licencia es la GPL-3.0, mostrada en la página anterior. Puedes usar, estudiar, modificar y compartir el programa.
+- El programa se ofrece sin garantía.
+- Los libros de aperturas y los otros motores son opcionales, pertenecen a sus autores y tienen licencias propias.
+
+INTERNET
+
+- La primera vez que se abre, el programa descarga de GitHub el motor Stockfish (unos 100 MB en disco).
+- Los libros de aperturas y otros motores solo se descargan si lo pides.
+- Al abrirse, pregunta a GitHub si hay una versión nueva. Puedes desactivarlo en este instalador o después, en Acerca de.
+- El explorador de maestros pide a Lichess las posiciones que no están en este ordenador, enviando solo las jugadas del tablero.
+- Importar partidas consulta Lichess o chess.com con el nombre de usuario que escribas.
+- No hay cuenta, publicidad ni rastreo. Tus partidas y tu perfil no se envían al autor.
+
+TUS PARTIDAS
+
+- Quedan en una carpeta que eliges. La copia en OneDrive es opcional y va solo a tu cuenta.
+- Desinstalar no borra tus partidas.
+
+Política de privacidad completa (en inglés): https://github.com/xToshiro/chess-coach/blob/main/PRIVACY.md

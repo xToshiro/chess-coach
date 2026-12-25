@@ -157,7 +157,7 @@ async function lookPage() {
 }
 
 const REPO = "https://github.com/xToshiro/chess-coach";
-const updateText = u => h`<strong>${tx`Versão ${asIs(u.latest)} disponível`}</strong><p class="muted small">${u.exe ? "Baixe o novo arquivo e coloque no lugar do atual. Suas partidas continuam salvas." : "Use git pull, ou baixe o projeto de novo e copie a pasta games para ele."}</p>`;
+const updateText = u => h`<strong>${tx`Versão ${asIs(u.latest)} disponível`}</strong><p class="muted small">${u.kind === "installed" ? "Baixe o novo instalador e abra. Suas partidas e escolhas continuam salvas." : u.kind === "exe" ? "Baixe o novo arquivo e coloque no lugar do atual. Suas partidas continuam salvas." : "Use git pull, ou baixe o projeto de novo e copie a pasta games para ele."}</p>`;
 const updateLink = () => h`<a class="btn primary" href="${REPO}/releases/latest" target="_blank" rel="noopener">Ver a nova versão</a>`;
 
 // Aviso no Início. Sem internet não aparece nada, e "Agora não" vale até a versão seguinte.
@@ -170,12 +170,14 @@ async function showUpdate() {
   $("button", box).onclick = () => { try { localStorage.setItem("cc.skip", u.latest); } catch { /* volta na próxima vez */ } put(box, ""); };
 }
 
+const copied = p => ((p.backup && p.last ? tx`Última cópia: ${when(p.last)}.` + " " : "") + tr("Suas partidas não têm prazo: ficam guardadas até você apagar. Cada cópia traz o histórico inteiro, e as 7 mais recentes ficam em Chess Coach, no seu OneDrive."));
 async function aboutPage() {
-  const { version } = await api("/about");
+  const [{ version }, p] = await Promise.all([api("/about"), api("/prefs")]);
   const link = (url, text) => h`<a href="${url}" target="_blank" rel="noopener">${text}</a>`;
   put(main, h`<div class="page about-page"><header><h1>Sobre o Chess Coach</h1><p class="muted">Versão ${version}</p></header>
     <section class="panel"><h2>Atualização</h2><div id="update"><button>Procurar nova versão</button></div>
-      <p class="muted small">Ao abrir, o programa pergunta ao GitHub qual é a última versão. Nenhum dado seu é enviado.</p></section>
+      <label><input type="checkbox" name="updates" ${p.updates ? "checked" : ""}> Avisar quando houver versão nova</label>
+      <p class="muted small">Ligado, o programa pergunta ao GitHub qual é a última versão ao abrir. Suas partidas e seu perfil não são enviados.</p></section>
     <section class="panel"><h2>Objetivo</h2><p>Reunir num só lugar o ciclo inteiro do treino: jogar, ver o que deu errado e por quê, e depois treinar exatamente aquilo.</p>
       <p>Começou como um projeto pessoal, para treinar xadrez nas férias. É gratuito e de código aberto, para que qualquer pessoa possa usar.</p></section>
     <section class="panel"><h2>Criador</h2><p>${asIs("Jairo Ivo")}, ${link("https://github.com/xToshiro", asIs("@xToshiro"))}</p></section>
@@ -184,12 +186,26 @@ async function aboutPage() {
     <section class="panel"><h2>Traduções</h2><p>As traduções ainda estão em andamento e podem ter erros. Se quiser ajudar a melhorar, contribua no repositório. ${link(REPO + (lang === "pt" ? "/blob/main/README.pt-BR.md#traduções" : "#translations"), "Veja como contribuir")}</p></section>
     <section class="panel"><h2>Licença</h2><p>${link(REPO + "/blob/main/LICENSE", asIs("GPL-3.0"))}</p>
       <p>Você pode usar, estudar, modificar e compartilhar. Quem distribui uma versão modificada precisa manter a mesma licença e oferecer o código.</p></section>
-    <section class="panel"><h2>Seus dados</h2><p>Suas partidas e seu progresso ficam só neste computador.</p></section>
+    <section class="panel"><h2>Seus dados</h2><p>${p.synced ? "Suas partidas e seu progresso ficam numa pasta sua, que o OneDrive já sincroniza." : "Suas partidas e seu progresso ficam numa pasta deste computador."}</p>
+      <p><code class="path">${asIs(p.folder)}</code></p>
+      ${p.blocked ? h`<p role="alert">${tx`O Windows não deixou gravar em ${asIs(p.blocked)}, então o programa está usando a pasta acima.`}</p>` : ""}
+      <div class="row"><button id="folder">Abrir pasta</button></div>
+      ${p.onedrive && !p.synced ? h`<label><input type="checkbox" name="backup" ${p.backup ? "checked" : ""}> Guardar uma cópia diária no OneDrive</label>
+        <p class="muted small" id="copied">${copied(p)}</p>` : ""}
+      <p class="small">${link(REPO + (lang === "pt" ? "/blob/main/PRIVACY.pt-BR.md" : "/blob/main/PRIVACY.md"), "Política de privacidade")}</p></section>
     <section class="panel"><h2>Feito com</h2><ul>
       <li>${link("https://stockfishchess.org/", asIs("Stockfish"))} (GPL-3.0)</li>
       <li>${link("https://github.com/niklasf/python-chess", asIs("python-chess"))} (GPL-3.0), com as peças de Colin M.L. Burnett</li>
       <li>${link("https://github.com/lichess-org/chess-openings", asIs("chess-openings"))}, do Lichess (CC0)</li></ul></section></div>`);
   const box = $("#update");
+  main.querySelectorAll("[type=checkbox]").forEach(c => c.onchange = guard(async () => {
+    try {
+      const now = await api("/prefs", { [c.name]: c.checked });
+      if (c.name === "backup") put($("#copied"), copied(now));
+      toast("Preferência salva.");
+    } catch (e) { c.checked = !c.checked; throw e; }
+  }));
+  $("#folder").onclick = guard(() => api("/folder", {}));
   $("button", box).onclick = guard(async e => {
     e.target.disabled = true;
     const u = await api("/update?now=true").finally(() => { e.target.disabled = false; });

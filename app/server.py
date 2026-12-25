@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import random
 import re
 import secrets
@@ -22,7 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.requests import cookie_parser
 from pydantic import BaseModel, Field
 
-from app import coach, explorer, lan, progress, rating, rivals, store, updates
+from app import coach, explorer, lan, prefs, progress, rating, rivals, store, updates
 from app.books import OpeningDatabase, PolyglotManager
 from app.bookstore import Bookstore
 from app import online
@@ -30,6 +31,7 @@ from app.content import AIMS, BOTS, ENDGAMES, OPENINGS, PROFILES, TIMES
 from app.engine import EngineManager, EngineMissing, find_stockfish
 from app.installer import EngineSetup
 from app.lessons import LESSONS, LESSON_BY_ID
+from app.version import VERSION
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 PUZZLES_PATH = Path(__file__).resolve().parent / "data" / "puzzles.json"
@@ -74,6 +76,7 @@ REVIEW_DAYS = [1, 3, 7, 16, 35]
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     engine_setup.start()
+    prefs.watch()
     yield
     close_room()
     engine_mgr.close()
@@ -100,7 +103,7 @@ def user_from_cookie(headers: Dict[bytes, bytes]) -> Optional[str]:
     return store.pick_user(cookie_parser(headers.get(b"cookie", b"").decode("latin-1")).get(USER_COOKIE))
 
 
-app = FastAPI(title="Chess Coach", version="2.7.0", lifespan=lifespan)
+app = FastAPI(title="Chess Coach", version=VERSION, lifespan=lifespan)
 app.add_middleware(UserContext, pick=user_from_cookie)
 # Só aceita acesso desta máquina, mesmo se outro site tentar apontar para cá.
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
@@ -545,6 +548,11 @@ class AnalyzeRequest(BaseModel):
     time_limit: float = 0.8
 
 
+class PrefsRequest(BaseModel):
+    updates: Optional[bool] = None
+    backup: Optional[bool] = None
+
+
 class BooksRequest(BaseModel):
     names: List[str] = Field(max_length=10)
 
@@ -805,6 +813,32 @@ def api_about() -> Dict[str, Any]:
 @app.get("/api/update")
 def api_update(now: bool = False) -> Dict[str, Any]:
     return updates.check(app.version, now)
+
+
+@app.get("/api/prefs")
+def api_prefs() -> Dict[str, Any]:
+    return prefs.view()
+
+
+@app.post("/api/prefs")
+def api_prefs_set(req: PrefsRequest) -> Dict[str, Any]:
+    for key, value in req.model_dump(exclude_none=True).items():
+        prefs.put(key, value)
+    if req.backup:
+        try:
+            prefs.backup()
+        except OSError:
+            raise bad("Não consegui gravar a cópia no OneDrive. Tente de novo.")
+    return prefs.view()
+
+
+@app.post("/api/folder")
+def api_folder() -> Dict[str, Any]:
+    """Abre a pasta dos dados no Windows; nos outros sistemas a tela só mostra o caminho."""
+    if os.name != "nt":
+        raise bad("Abra a pasta pelo caminho mostrado.")
+    os.startfile(store.DATA_DIR)
+    return {}
 
 
 @app.get("/api/home")

@@ -1,0 +1,25 @@
+﻿ÜBER CHESS COACH
+
+Ein kostenloser, quelloffener Schachtrainer. Er läuft auf diesem Computer und öffnet sich im Browser.
+
+BEDINGUNGEN
+
+- Die Lizenz ist die GPL-3.0 von der vorherigen Seite. Du darfst das Programm nutzen, untersuchen, ändern und weitergeben.
+- Das Programm wird ohne Gewährleistung angeboten.
+- Eröffnungsbücher und andere Engines sind optional, gehören ihren Autoren und haben eigene Lizenzen.
+
+INTERNET
+
+- Beim ersten Start lädt das Programm die Engine Stockfish von GitHub herunter (etwa 100 MB auf der Festplatte).
+- Eröffnungsbücher und andere Engines werden nur auf Wunsch heruntergeladen.
+- Beim Start fragt es GitHub nach einer neuen Version. Das lässt sich hier oder später unter Info abschalten.
+- Der Meister-Explorer fragt Lichess nach Stellungen, die auf diesem Computer fehlen, und sendet nur die Züge auf dem Brett.
+- Der Import von Partien fragt Lichess oder chess.com nach dem Benutzernamen, den du eingibst.
+- Es gibt kein Konto, keine Werbung und kein Tracking. Deine Partien und dein Profil werden nicht an den Autor gesendet.
+
+DEINE PARTIEN
+
+- Sie bleiben in einem Ordner deiner Wahl. Die Kopie in OneDrive ist optional und geht nur in dein eigenes Konto.
+- Die Deinstallation löscht deine Partien nicht.
+
+Vollständige Datenschutzerklärung (auf Englisch): https://github.com/xToshiro/chess-coach/blob/main/PRIVACY.md
