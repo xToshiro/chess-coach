@@ -163,20 +163,44 @@ class OpeningDatabase:
 
 class PolyglotManager:
     def __init__(self, book_dir: Path = POLYGLOT_DIR) -> None:
-        self.books: List[Path] = sorted(book_dir.glob("*.bin"))
+        self.book_dir = book_dir
+        self.choice = book_dir / "ativo.txt"  # o livro escolhido na interface
+        self.scan()
+
+    def scan(self) -> None:
+        """Lê a pasta de novo, para achar livros colocados com o programa aberto."""
+        self.books: List[Path] = sorted(self.book_dir.glob("*.bin"))
         by_name = {p.name.lower(): p for p in self.books}
+        try:
+            chosen = self.choice.read_text(encoding="utf-8").strip().lower()
+        except (OSError, ValueError):
+            chosen = ""
         self.active_book: Optional[Path] = next(
-            (by_name[n] for n in ("komodo.bin", "rodent.bin", "gm2001.bin") if n in by_name),
+            (by_name[n] for n in (chosen, "komodo.bin", "rodent.bin", "gm2001.bin") if n in by_name),
             self.books[0] if self.books else None,
         )
+
+    def add(self, name: str, data: bytes) -> bool:
+        """Guarda um livro novo e passa a usá-lo. Falso se não for um livro Polyglot."""
+        # Lances de 16 bytes, em ordem de posição.
+        keys = [data[i:i + 8] for i in range(0, len(data), 16)]
+        if not data or len(data) % 16 or keys != sorted(keys):
+            return False
+        self.book_dir.mkdir(parents=True, exist_ok=True)
+        partial = self.book_dir / "novo.tmp"
+        partial.write_bytes(data)
+        partial.replace(self.book_dir / name)
+        self.scan()
+        return self.set_active(name)
 
     def list_books(self) -> List[Dict[str, Any]]:
         return [{"name": p.name, "active": p == self.active_book} for p in self.books]
 
     def set_active(self, name: str) -> bool:
         for p in self.books:
-            if p.name == name:
+            if p.name.lower() == name.lower():
                 self.active_book = p
+                self.choice.write_text(p.name, encoding="utf-8")
                 return True
         return False
 

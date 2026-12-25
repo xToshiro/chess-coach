@@ -30,7 +30,7 @@ The file is not digitally signed, so Windows may show a "Windows protected your 
 
 ### On the first run
 
-It downloads what is missing: the dependencies (source code version only) and the official [Stockfish 19](https://stockfishchess.org/), which can take a few minutes. After that it opens straight in your browser. To quit, close the terminal window.
+The browser opens right away and shows what is missing: the dependencies (source code version only) and the download of the official [Stockfish 19](https://stockfishchess.org/), which can take a few minutes. While it downloads, you can do the initial setup and use whatever does not need the engine. The terminal window only keeps the program running; close it to quit.
 
 In the source code version, dependencies are stored in `.chess-coach` in your user folder, not inside the project. You can copy or sync the project folder between computers: each one prepares its own environment on the first run, and rebuilds it if it ever breaks.
 
@@ -138,9 +138,11 @@ Accuracy and move labels are this program's own estimates, based on Stockfish's 
 
 The program works without them. With a Polyglot (`.bin`) book, opponents vary their openings more and the analysis shows the most played moves.
 
-1. Get a `.bin` book. Several chess engines ship one, such as `rodent.bin`, `komodo.bin` or `gm2001.bin`. Check each one's license.
-2. Create the `books/polyglot/` folder inside the project and put the file there.
-3. Reopen Chess Coach. If there are several, it uses `komodo.bin`, then `rodent.bin`, then `gm2001.bin`; otherwise, the first in alphabetical order.
+1. On the home page, click **Opening books**. The first time, this page appears right after the initial setup.
+2. Download a book from the links on the page, which lead to a [third-party repository](https://github.com/michaeldv/donna_opening_books), or use one you already have. Check each one's license.
+3. Click **Choose file**. The book is used right away, and you can switch between the ones you have.
+
+You can also copy the file to the folder shown on the page (`books/polyglot/` in the project, or `.chess-coach\books\polyglot` in your user folder with the `.exe`).
 
 These files are not included because their license has not been confirmed.
 
@@ -168,6 +170,7 @@ python app/coach_cli.py fen "<FEN>"     # analyses a position
 | `app/online.py` | public games from chess.com and Lichess |
 | `app/rating.py` | ratings per game type |
 | `app/engine.py` | Stockfish and opponents |
+| `app/installer.py` | Stockfish download |
 | `app/content.py` | opponents, openings and endgames |
 | `app/static/` | interface, no build step |
 | `app/static/lang/` | translations, one file per language |

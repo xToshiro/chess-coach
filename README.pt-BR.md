@@ -30,7 +30,7 @@ O arquivo não tem assinatura digital, então o Windows pode mostrar o aviso "O 
 
 ### Na primeira vez
 
-O programa baixa o que falta: as dependências (só na versão pelo código) e o [Stockfish 19](https://stockfishchess.org/) oficial, o que pode levar alguns minutos. Depois abre direto no navegador. Para encerrar, feche a janela do terminal.
+O navegador abre logo e mostra o que falta: as dependências (só na versão pelo código) e o download do [Stockfish 19](https://stockfishchess.org/) oficial, que pode levar alguns minutos. Enquanto ele baixa, você já pode fazer a configuração inicial e usar o que não depende do motor. A janela do terminal só mantém o programa aberto; para encerrar, feche-a.
 
 Na versão pelo código, as dependências ficam em `.chess-coach`, na sua pasta de usuário, e não dentro do projeto. Assim você pode copiar ou sincronizar a pasta do projeto entre computadores: cada um prepara o próprio ambiente na primeira vez e o recria se algo quebrar.
 
@@ -138,9 +138,11 @@ A precisão e a classificação dos lances são estimativas próprias, baseadas 
 
 O programa funciona sem eles. Com um livro no formato Polyglot (`.bin`), os adversários variam mais as aberturas e a análise mostra os lances mais jogados.
 
-1. Consiga um livro `.bin`. Vários motores de xadrez distribuem o seu, como `rodent.bin`, `komodo.bin` ou `gm2001.bin`. Confira a licença de cada um.
-2. Crie a pasta `books/polyglot/` dentro do projeto e coloque o arquivo nela.
-3. Abra o Chess Coach de novo. Se houver mais de um, ele usa `komodo.bin`, depois `rodent.bin`, depois `gm2001.bin`; na falta desses, o primeiro em ordem alfabética.
+1. Na tela **Início**, clique em **Livros de abertura**. Na primeira vez, essa página aparece logo depois da configuração inicial.
+2. Baixe um livro pelos links da página, que levam a um [repositório de terceiros](https://github.com/michaeldv/donna_opening_books), ou use outro que você já tenha. Confira a licença de cada um.
+3. Clique em **Escolher arquivo**. O livro já passa a valer, e você pode trocar entre os que tiver.
+
+Também dá para copiar o arquivo para a pasta mostrada na página (`books/polyglot/` no projeto, ou `.chess-coach\books\polyglot` na sua pasta de usuário com o `.exe`).
 
 Esses arquivos não acompanham o projeto porque a licença deles não foi confirmada.
 
@@ -168,6 +170,7 @@ python app/coach_cli.py fen "<FEN>"     # analisa uma posição
 | `app/online.py` | partidas públicas do chess.com e do Lichess |
 | `app/rating.py` | rating por modalidade |
 | `app/engine.py` | Stockfish e adversários |
+| `app/installer.py` | download do Stockfish |
 | `app/content.py` | adversários, aberturas e finais |
 | `app/static/` | interface, sem etapa de build |
 | `app/static/lang/` | traduções, um arquivo por idioma |

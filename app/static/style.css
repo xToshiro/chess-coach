@@ -362,6 +362,12 @@ tr:last-child td { border-bottom: 0; }
 dialog { background: var(--panel); color: var(--text); border: 0; border-radius: 12px; padding: 22px; width: min(480px, calc(100vw - 32px)); box-shadow: 0 20px 60px rgba(0, 0, 0, .6); }
 dialog::backdrop { background: rgba(0, 0, 0, .6); }
 dialog form { display: grid; gap: 16px; }
+#engine { position: fixed; right: 20px; bottom: 20px; width: min(340px, calc(100vw - 28px)); display: grid; gap: 8px; background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; z-index: 30; box-shadow: 0 6px 24px rgba(0, 0, 0, .35); }
+#engine[hidden] { display: none; }
+body:has(#engine:not([hidden])) .page { padding-bottom: 190px; }
+.steps { margin: 0; padding-left: 22px; display: grid; gap: 14px; }
+.steps > li > * + * { margin-top: 8px; }
+.path { overflow-wrap: anywhere; user-select: all; }
 #toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: var(--text); color: var(--nav); font-weight: 600; padding: 10px 18px; border-radius: var(--radius); opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 50; max-width: calc(100vw - 32px); }
 #toast.on { opacity: 1; }
 
@@ -375,6 +381,7 @@ body.guest { grid-template-columns: minmax(0, 1fr); }
   #nav a { flex-direction: column; gap: 0; padding: 5px 2px; font-size: 9.5px; letter-spacing: -.2px; flex: 1 1 0; min-width: 0; overflow: hidden; }
   #nav a img, #nav a svg { width: 24px; height: 24px; }
   .page { padding: 18px 14px 40px; }
+  #engine { right: 14px; bottom: 74px; }
   .home-grid, .cols { grid-template-columns: minmax(0, 1fr); }
   .day { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .play { grid-template-columns: minmax(0, 1fr); height: auto; padding: 6px; gap: 8px; justify-items: center; }

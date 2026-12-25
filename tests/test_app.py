@@ -2,20 +2,24 @@
 import json
 import os
 import re
+import socket
 import tempfile
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
+from pathlib import Path
 from unittest import mock
 
 os.environ["CHESS_COACH_LAN"] = "127.0.0.1"
 os.environ["CHESS_COACH_DATA"] = tempfile.mkdtemp()
 
 import chess  # noqa: E402
+import chess.polyglot  # noqa: E402
 from fastapi import HTTPException  # noqa: E402
 
 import iniciar  # noqa: E402
-from app import coach, content, lan, online, rating, server as srv, store  # noqa: E402
+from app import books, coach, content, engine, installer, lan, online, rating, server as srv, store  # noqa: E402
 from scripts import tactics, texts  # noqa: E402
 from tests import check_colors  # noqa: E402
 
@@ -421,6 +425,104 @@ class OnlineTest(unittest.TestCase):
         with self.assertRaises(srv.HTTPException):
             game = {**self.lichess()[0], "url": "https://exemplo.com/x"}
             srv.api_import(srv.ImportRequest(site="lichess", **{k: v for k, v in game.items() if k != "session"}))
+
+
+class FirstRunTest(unittest.TestCase):
+    """A primeira abertura, quando ainda faltam o Stockfish e os livros."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.listener = lan.Listener()
+        self.url = self.listener.start(srv.app, "127.0.0.1")
+        patch = mock.patch.object(srv, "polyglot_mgr", books.PolyglotManager(self.dir / "polyglot"))
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.addCleanup(self.listener.stop)
+
+    def send(self, name, data, kind="application/octet-stream"):
+        req = urllib.request.Request(f"{self.url}api/books?name={urllib.parse.quote(name)}", data=data, headers={"Content-Type": kind})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as res:
+                return res.status, json.loads(res.read())
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, json.loads(e.read())
+
+    @staticmethod
+    def book(uci):
+        move = chess.Move.from_uci(uci)
+        raw = move.to_square | move.from_square << 6
+        return chess.polyglot.zobrist_hash(chess.Board()).to_bytes(8, "big") + raw.to_bytes(2, "big") + (10).to_bytes(2, "big") + bytes(4)
+
+    def test_books(self):
+        with urllib.request.urlopen(self.url + "api/books") as res:
+            self.assertEqual(json.loads(res.read()), {"books": [], "folder": str(self.dir / "polyglot")})
+        for name, data, kind, code in (("a.txt", self.book("e2e4"), None, 400), ("../a.bin", self.book("e2e4"), None, 400),
+                                       ("a.bin", b"<html>", None, 400), ("a.bin", b"", None, 400),
+                                       ("a.bin", self.book("e2e4"), "text/plain", 415)):
+            self.assertEqual(self.send(name, data, kind or "application/octet-stream")[0], code, name)
+        self.assertEqual(self.send("um livro.bin", self.book("e2e4"))[0], 200)
+        got = self.send("Outro.bin", self.book("d2d4"))[1]["books"]
+        self.assertEqual(got, [{"name": "Outro.bin", "active": True}, {"name": "um livro.bin", "active": False}])
+        self.assertEqual(srv.polyglot_mgr.pick(chess.Board()), "d2d4")
+        srv.polyglot_mgr.set_active("um livro.bin")
+        again = books.PolyglotManager(self.dir / "polyglot")  # a escolha vale na próxima abertura
+        self.assertEqual(again.pick(chess.Board()), "e2e4")
+
+    def test_without_engine(self):
+        def missing():
+            raise engine.EngineMissing
+
+        with mock.patch.object(srv, "find_stockfish", missing), mock.patch.object(engine, "find_stockfish", missing):
+            req = urllib.request.Request(self.url + "api/sessions", data=b'{"kind": "play", "bot": 1}',
+                                         headers={"Content-Type": "application/json"})
+            with self.assertRaises(urllib.error.HTTPError) as caught:
+                urllib.request.urlopen(req, timeout=20)
+            with caught.exception as e:
+                self.assertEqual(e.code, 503)
+            self.assertFalse(engine.EngineManager().works())
+            self.assertEqual(create(kind="puzzles")["kind"], "puzzles")  # o resto continua funcionando
+
+    def test_engine_download(self):
+        def run(works, download):
+            setup = installer.EngineSetup(mock.Mock(works=mock.Mock(side_effect=works)))
+            with mock.patch.object(setup, "_download", download):
+                setup._run()
+            return setup.view()
+
+        self.assertEqual(run([True], None)["status"], "ready")
+        self.assertEqual(run([False, True], mock.Mock())["status"], "ready")
+        self.assertEqual(run([False, False], mock.Mock())["error"], installer.ERRORS["start"])
+        self.assertEqual(run([False], mock.Mock(side_effect=OSError))["error"], installer.ERRORS["network"])
+        self.assertEqual(run([False], mock.Mock(side_effect=installer.SetupError("disk")))["error"], installer.ERRORS["disk"])
+
+    def test_corrupt_download_is_not_saved(self):
+        res = mock.MagicMock(headers={"Content-Length": "4"})
+        res.__enter__.return_value = res
+        res.read.side_effect = [b"oops", b""]
+        setup = installer.EngineSetup(mock.Mock())
+        with mock.patch.object(installer, "open_url", return_value=res), mock.patch.object(installer, "ENGINE_DIR", self.dir), \
+                mock.patch.object(installer, "BUILDS", mock.Mock(get=lambda _: ("a.zip", "0" * 64))):
+            with self.assertRaises(installer.SetupError) as caught:
+                setup._download()
+        self.assertEqual(str(caught.exception), "corrupt")
+        self.assertEqual(list(self.dir.iterdir()), [])
+
+    def test_waiting_page(self):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        waiting = iniciar.Waiting(port)
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/") as res:
+                self.assertIn(b"<progress>", res.read())
+            self.assertTrue(iniciar.running(port))  # abrir de novo não começa outra instalação
+            waiting.error = "sem internet"
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/users") as res:
+                self.assertEqual(json.loads(res.read())["error"], "sem internet")
+        finally:
+            waiting.close()
+        self.assertFalse(iniciar.running(port))
 
 
 class LanguageTest(unittest.TestCase):

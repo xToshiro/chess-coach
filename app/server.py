@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import json
 import random
+import re
 import secrets
 import time
 from contextlib import asynccontextmanager
@@ -25,7 +26,8 @@ from app import coach, lan, progress, rating, store
 from app.books import OpeningDatabase, PolyglotManager
 from app import online
 from app.content import AIMS, BOTS, ENDGAMES, OPENINGS, PROFILES, TIMES
-from app.engine import EngineManager
+from app.engine import EngineManager, EngineMissing, find_stockfish
+from app.installer import EngineSetup
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 PUZZLES_PATH = Path(__file__).resolve().parent / "data" / "puzzles.json"
@@ -35,6 +37,7 @@ LIVE_PGN_PATH = store.DATA_DIR / "live_game.pgn"
 eco_db = OpeningDatabase()
 polyglot_mgr = PolyglotManager()
 engine_mgr = EngineManager()
+engine_setup = EngineSetup(engine_mgr)
 PACK: Dict[str, Dict[str, Any]] = {
     p["id"]: p for p in (json.loads(PUZZLES_PATH.read_text(encoding="utf-8")) if PUZZLES_PATH.exists() else [])
 }
@@ -59,6 +62,7 @@ for _o in OPENINGS:  # posição final da linha, para a miniatura
 ENDGAME_BY_ID = {e["id"]: e for e in ENDGAMES}
 
 USER_COOKIE = "chess_coach_user"
+MAX_BOOK = 200 << 20
 PIECES = "KQRBNP"  # avatares
 # Dias até rever um problema, conforme os acertos seguidos.
 REVIEW_DAYS = [1, 3, 7, 16, 35]
@@ -66,6 +70,7 @@ REVIEW_DAYS = [1, 3, 7, 16, 35]
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    engine_setup.start()
     yield
     close_room()
     engine_mgr.close()
@@ -91,7 +96,7 @@ def user_from_cookie(headers: Dict[bytes, bytes]) -> Optional[str]:
     return store.pick_user(cookie_parser(headers.get(b"cookie", b"").decode("latin-1")).get(USER_COOKIE))
 
 
-app = FastAPI(title="Chess Coach", version="2.4.0", lifespan=lifespan)
+app = FastAPI(title="Chess Coach", version="2.5.0", lifespan=lifespan)
 app.add_middleware(UserContext, pick=user_from_cookie)
 # Só aceita acesso desta máquina, mesmo se outro site tentar apontar para cá.
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
@@ -105,6 +110,11 @@ def not_found(_: Request, __: KeyError) -> JSONResponse:
 @app.exception_handler(store.NoUser)
 def no_user(_: Request, __: store.NoUser) -> JSONResponse:
     return JSONResponse({"detail": "Escolha quem vai treinar."}, status_code=401)
+
+
+@app.exception_handler(EngineMissing)
+def no_engine(_: Request, __: EngineMissing) -> JSONResponse:
+    return JSONResponse({"detail": "O Stockfish ainda não está pronto. Espere o download terminar."}, status_code=503)
 
 
 def bad(msg: str, code: int = 400) -> HTTPException:
@@ -861,11 +871,50 @@ def api_note(req: NoteRequest) -> Dict[str, Any]:
     return {"ok": True}
 
 
+@app.get("/api/engine")
+def api_engine() -> Dict[str, Any]:
+    return engine_setup.view()
+
+
+@app.post("/api/engine")
+def api_engine_retry() -> Dict[str, Any]:
+    engine_setup.start()
+    return engine_setup.view()
+
+
+def books_view() -> Dict[str, Any]:
+    return {"books": polyglot_mgr.list_books(), "folder": str(polyglot_mgr.book_dir)}
+
+
+@app.get("/api/books")
+def api_books() -> Dict[str, Any]:
+    polyglot_mgr.scan()
+    return books_view()
+
+
+@app.post("/api/books")
+async def api_book_add(name: str, request: Request) -> Dict[str, Any]:
+    """Recebe o arquivo .bin no corpo da requisição."""
+    # Este tipo obriga outros sites a pedir permissão ao navegador, que não é dada.
+    if request.headers.get("content-type") != "application/octet-stream":
+        raise bad("Envie o arquivo do livro.", 415)
+    if not re.fullmatch(r"[\w()-][\w .()-]{0,80}\.bin", name, re.IGNORECASE):
+        raise bad("O livro precisa ser um arquivo .bin.")
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > MAX_BOOK:
+            raise bad("Esse arquivo é grande demais. O limite é 200 MB.", 413)
+    if not polyglot_mgr.add(name, bytes(data)):
+        raise bad("Esse arquivo não é um livro Polyglot. Ele pode ter vindo incompleto.")
+    return books_view()
+
+
 @app.post("/api/book")
 def api_book(req: BookRequest) -> Dict[str, Any]:
     if not polyglot_mgr.set_active(req.name):
         raise bad("Livro não encontrado.", 404)
-    return {"books": polyglot_mgr.list_books()}
+    return books_view()
 
 
 # --- Sessões -------------------------------------------------------------------
@@ -910,6 +959,8 @@ def api_pgn(sid: str) -> PlainTextResponse:
 def api_create(req: CreateRequest) -> Dict[str, Any]:
     if req.color not in ("white", "black", "random"):
         raise bad("Cor inválida.")
+    if req.kind in ("play", "endgame"):
+        find_stockfish()  # sem o motor não há adversário
     color = random.choice(["white", "black"]) if req.color == "random" else req.color
     s: Dict[str, Any] = {
         "id": store.new_id(),
@@ -1924,6 +1975,7 @@ def api_friend_rematch(sid: str) -> Dict[str, Any]:
 # O convidado fala com este aplicativo à parte, que só conhece a partida em andamento.
 guest_app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 guest_app.add_exception_handler(KeyError, not_found)
+guest_app.add_exception_handler(EngineMissing, no_engine)
 # Os dados da partida são do anfitrião, não importa quem esteja usando o programa.
 guest_app.add_middleware(UserContext, pick=lambda _: ROOM.owner if ROOM else store.FIRST_USER)
 

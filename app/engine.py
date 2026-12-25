@@ -16,6 +16,10 @@ import chess.engine
 from app.paths import ENGINE_DIR
 
 
+class EngineMissing(FileNotFoundError):
+    """O Stockfish ainda não foi baixado ou não abre neste computador."""
+
+
 def find_stockfish() -> Path:
     env = os.environ.get("STOCKFISH_PATH")
     if env and Path(env).is_file():
@@ -25,13 +29,13 @@ def find_stockfish() -> Path:
         p for p in ENGINE_DIR.rglob("stockfish*") if p.is_file() and p.suffix == suffix and os.access(p, os.X_OK)
     )
     if found:
-        # O arquivo baixado por iniciar.py tem prioridade sobre cópias antigas.
+        # O arquivo baixado pelo programa tem prioridade sobre cópias antigas.
         return next((p for p in found if p.name == f"stockfish{suffix}"), found[0])
     on_path = shutil.which("stockfish")
     if on_path:
         return Path(on_path)
-    raise FileNotFoundError(
-        "Stockfish não encontrado. Rode iniciar.py para baixá-lo ou defina a variável STOCKFISH_PATH."
+    raise EngineMissing(
+        "Stockfish não encontrado. Abra o Chess Coach para baixá-lo ou defina a variável STOCKFISH_PATH."
     )
 
 
@@ -55,7 +59,6 @@ class EngineManager:
     CACHE_SIZE = 4000
 
     def __init__(self) -> None:
-        self.exe_path = find_stockfish()
         self.lock = threading.Lock()
         self.engine: Optional[chess.engine.SimpleEngine] = None
         self.engine_name = "Stockfish"
@@ -64,10 +67,24 @@ class EngineManager:
 
     def _running(self) -> chess.engine.SimpleEngine:
         if self.engine is None:
-            self.engine = chess.engine.SimpleEngine.popen_uci(str(self.exe_path))
+            path = find_stockfish()
+            try:
+                self.engine = chess.engine.SimpleEngine.popen_uci(str(path))
+            except OSError as exc:
+                raise EngineMissing(str(exc)) from exc
             self.engine_name = self.engine.id.get("name", "Stockfish")
             self.engine.configure({"Threads": self.threads, "Hash": 256})
         return self.engine
+
+    def works(self) -> bool:
+        """Se o motor abre. Pode levar alguns segundos na primeira vez."""
+        with self.lock:
+            try:
+                self._running()
+                return True
+            except Exception:  # cada sistema falha de um jeito com um executável que não serve
+                self.engine = None
+                return False
 
     def _call(self, fn: Any) -> Any:
         """Executa no motor; se o processo tiver morrido, reinicia uma vez."""

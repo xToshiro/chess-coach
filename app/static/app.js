@@ -176,6 +176,37 @@ async function aboutPage() {
       <li>${link("https://github.com/lichess-org/chess-openings", asIs("chess-openings"))}, do Lichess (CC0)</li></ul></section></div>`);
 }
 
+// Livros Polyglot: opcionais e de terceiros, por isso a pessoa baixa e escolhe o arquivo aqui.
+const BOOKS = "https://github.com/michaeldv/donna_opening_books/blob/master/";
+async function booksPage() {
+  const show = d => {
+    const link = file => h`<a href="${BOOKS + file}" target="_blank" rel="noopener">${asIs(file)}</a>`;
+    put(main, h`<div class="page about-page"><header><h1>Livros de abertura</h1><p class="muted">São opcionais: o Chess Coach funciona sem eles.</p></header>
+      <section class="panel"><h2>Para que servem</h2><p>Um livro guarda os lances mais jogados no começo das partidas. Com ele, os adversários variam mais as aberturas e a análise mostra o que mais se joga em cada posição.</p></section>
+      <section class="panel"><h2>Como colocar um livro</h2><ol class="steps">
+        <li><p>Abra um destes e clique no botão de download da página:</p><ul><li>${link("gm2001.bin")}: partidas de mestres, 0,5 MB. Bom para começar.</li><li>${link("rodent.bin")}: do motor Rodent, 2,8 MB.</li><li>${link("komodo.bin")}: do motor Komodo, 9,3 MB.</li></ul>
+          <p class="muted small">Os arquivos são de terceiros e não vêm com o programa, porque a licença deles não foi confirmada.</p></li>
+        <li><p>Escolha aqui o arquivo que você baixou:</p><div class="row"><label class="btn">Escolher arquivo<input type="file" id="book" accept=".bin" hidden></label></div></li></ol>
+        <p class="muted small">Se preferir, copie o arquivo .bin para esta pasta e abra esta página de novo: <code class="path">${asIs(d.folder)}</code></p></section>
+      <section class="panel"><h2>Seus livros</h2>${d.books.length ? h`<fieldset class="choices"><legend>Livro em uso</legend>${d.books.map(b => h`<label class="choice"><input type="radio" name="book" value="${b.name}" ${b.active ? "checked" : ""}><span>${asIs(b.name)}</span></label>`)}</fieldset>` : h`<p class="muted">Nenhum livro ainda.</p>`}</section>
+      <div><a class="btn primary" href="#/">${d.books.length ? "Ir para o treino" : "Continuar sem livro"}</a></div></div>`);
+    $("#book").onchange = guard(async e => {
+      const file = e.target.files[0];
+      if (!file) return;
+      e.target.value = "";
+      let res;
+      try { res = await fetch("/api/books?name=" + encodeURIComponent(file.name), { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file }); }
+      catch { throw new Error("Sem resposta do servidor. Ele ainda está rodando?"); }
+      const r = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(typeof r.detail === "string" ? r.detail : "Algo deu errado. Tente de novo.");
+      show(r);
+      toast("Livro pronto para usar.");
+    });
+    main.querySelectorAll("[name=book]").forEach(b => b.onchange = guard(async () => { await api("/book", { name: b.value }); toast("Livro trocado."); }));
+  };
+  show(await api("/books"));
+}
+
 async function editGoals(g) {
   const field = (name, label, min, max) => h`<label>${label}<input type="number" name="${name}" min="${min}" max="${max}" value="${g[name]}" required></label>`;
   const f = await form("Suas metas", h`<div class="goals">${field("puzzles", "Problemas por dia", 0, 30)}${field("openings", "Aberturas por dia", 0, 10)}${field("games", "Partidas por dia", 0, 10)}${field("days", "Dias por semana", 1, 7)}</div>
@@ -216,7 +247,7 @@ async function home() {
       <div class="week"><div class="row between"><span class="small muted">Meta da semana</span><span class="small">${st.week} de ${g.days} dias</span></div>
         <progress max="${g.days}" value="${Math.min(st.week, g.days)}" aria-label="Dias treinados nesta semana"></progress>
         <div class="row fill"><button id="goals">Mudar metas</button><a class="btn" href="#/usuarios">Trocar usuário</a></div>
-        <div class="row between small"><a href="#/aparencia">Mudar aparência</a><a href="#/sobre">Sobre o Chess Coach</a></div></div>
+        <div class="row between small"><a href="#/aparencia">Mudar aparência</a><a href="#/livros">Livros de abertura</a><a href="#/sobre">Sobre o Chess Coach</a></div></div>
       <label class="small muted">Seu nível<select id="profile">${d.profiles.map(p => h`<option value="${p.id}" ${p.id === d.profile ? "selected" : ""}>${p.name}</option>`)}</select></label></section>
     </div>
     ${d.recent.length ? h`<section><div class="row between"><h2>Sessões recentes</h2><a href="#/historico">Ver todas</a></div><div class="list">${d.recent.map(sessionRow)}</div></section>` : ""}
@@ -253,6 +284,7 @@ function welcome(d) {
     await api("/setup", values());
     try { sessionStorage.removeItem(key); } catch { /* nada a limpar */ }
     await showUser();
+    if (!(await api("/books")).books.length) { location.hash = "#/livros"; return; }
     await home();
     scrollTo(0, 0);
   });
@@ -1118,7 +1150,7 @@ async function sessionPage(id) {
 }
 
 // --- Rotas -------------------------------------------------------------------------
-const routes = { "": home, jogar: playPage, problemas: puzzlesPage, aberturas: openingsPage, finais: endgamesPage, analise: analysisPage, historico: () => historyPage(), progresso: progressPage, usuarios: usersPage, aparencia: lookPage, sobre: aboutPage };
+const routes = { "": home, jogar: playPage, problemas: puzzlesPage, aberturas: openingsPage, finais: endgamesPage, analise: analysisPage, historico: () => historyPage(), progresso: progressPage, usuarios: usersPage, aparencia: lookPage, sobre: aboutPage, livros: booksPage };
 async function route() {
   if (live) live.alive = false;
   live = null;
@@ -1128,6 +1160,34 @@ async function route() {
   try { await (name === "s" ? sessionPage(id) : (routes[name] || home)()); scrollTo(0, 0); }
   catch (e) { put(main, h`<div class="page"><p class="empty">${e.message} <a href="#/">Voltar ao início</a></p></div>`); }
 }
+// Na primeira vez o Stockfish é baixado com a interface já aberta; este aviso acompanha.
+async function watchEngine() {
+  const box = document.getElementById("engine");
+  for (let shown = ""; ; await wait(700)) {
+    let d;
+    try { d = await api("/engine"); } catch { continue; }
+    if (d.status === "ready") {
+      box.hidden = true;
+      if (shown) { toast("Stockfish pronto."); if (live) route(); } // a partida aberta esperava por ele
+      return;
+    }
+    if (d.status !== shown && ["downloading", "error"].includes(d.status)) {
+      put(box, d.status === "error"
+        ? h`<p role="alert">${d.error}</p><div class="row"><button class="primary">Tentar de novo</button></div>`
+        : h`<p role="status"><strong>Baixando o Stockfish</strong></p><progress max="100" value="0" aria-label="Baixando o Stockfish"></progress><p class="muted small">É o motor que joga e analisa. Acontece só na primeira vez. Enquanto isso, você já pode usar o resto.</p>`);
+      box.hidden = false;
+      shown = d.status;
+      if (d.status === "error") {
+        await new Promise(done => { $("button", box).onclick = done; });
+        await api("/engine", {}).catch(() => {});
+        shown = "again";
+      }
+    }
+    const bar = $("progress", box);
+    if (bar) bar.value = d.percent;
+  }
+}
 addEventListener("hashchange", route);
+watchEngine();
 showUser().catch(() => {});
 route();
