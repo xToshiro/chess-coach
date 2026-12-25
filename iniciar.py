@@ -22,6 +22,11 @@ ROOT = Path(__file__).resolve().parent
 # pode ser copiada ou sincronizada (OneDrive, Dropbox) com outras.
 VENV = Path.home() / ".chess-coach" / "venv"
 FROZEN = bool(getattr(sys, "frozen", False))
+WINDOWED = FROZEN and os.name == "nt"
+if WINDOWED:  # sem terminal, não há onde escrever
+    sys.stdout = sys.stdout or open(os.devnull, "w", encoding="utf-8")
+    sys.stderr = sys.stderr or open(os.devnull, "w", encoding="utf-8")
+CONFIG = Path.home() / ".chess-coach" / "config.json"
 REQUIREMENTS = ROOT / "requirements.txt"
 STAMP = VENV / "instalado.txt"
 # Avisos desta janela: (inglês, espanhol, francês, alemão). A interface tem os dela em app/static/lang.
@@ -80,6 +85,23 @@ TEXTS = {
     ),
     "Aperte Enter para fechar.": (
         "Press Enter to close.", "Pulsa Enter para cerrar.", "Appuyez sur Entrée pour fermer.", "Zum Schließen Enter drücken.",
+    ),
+    "O Chess Coach está aberto": (
+        "Chess Coach is open", "Chess Coach está abierto", "Chess Coach est ouvert", "Chess Coach ist geöffnet",
+    ),
+    "Ele aparece no seu navegador. Deixe esta janela minimizada enquanto usa.": (
+        "It appears in your browser. Keep this window minimized while you use it.",
+        "Aparece en tu navegador. Deja esta ventana minimizada mientras lo usas.",
+        "Il s'affiche dans votre navigateur. Laissez cette fenêtre réduite pendant l'utilisation.",
+        "Es erscheint in deinem Browser. Lass dieses Fenster minimiert, solange du es benutzt.",
+    ),
+    "Abrir no navegador": ("Open in browser", "Abrir en el navegador", "Ouvrir dans le navigateur", "Im Browser öffnen"),
+    "Encerrar": ("Quit", "Salir", "Quitter", "Beenden"),
+    "O Chess Coach parou por causa de um erro. Abra o programa de novo.": (
+        "Chess Coach stopped because of an error. Open the program again.",
+        "Chess Coach se detuvo por un error. Abre el programa de nuevo.",
+        "Chess Coach s'est arrêté à cause d'une erreur. Rouvrez le programme.",
+        "Chess Coach wurde wegen eines Fehlers beendet. Öffne das Programm erneut.",
     ),
 }
 
@@ -202,9 +224,19 @@ def running(port):
         return False
 
 
+def chosen_port():
+    """A porta escolhida em Sobre (app/prefs.py), ou nenhuma."""
+    try:
+        port = json.loads(CONFIG.read_text(encoding="utf-8-sig")).get("port")
+    except (OSError, ValueError, AttributeError):
+        return []
+    return [port] if type(port) is int and 1024 <= port <= 65535 else []
+
+
 def pick_port():
     free = None
-    for port in range(8765, 8785):
+    # Passa pelas outras mesmo com a escolhida livre: o programa pode estar aberto na porta antiga.
+    for port in dict.fromkeys(chosen_port() + list(range(8765, 8785))):
         with socket.socket() as s:
             try:
                 s.bind(("127.0.0.1", port))
@@ -215,6 +247,26 @@ def pick_port():
     if free:
         return free
     sys.exit(say("Nenhuma porta livre entre 8765 e 8784."))
+
+
+def serve_with_window(port, url):
+    """No executável do Windows não há terminal: uma janelinha mostra que o programa está rodando."""
+    import uvicorn
+    from app import window
+    from app.server import app
+
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", timeout_graceful_shutdown=3))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    window.show({
+        "heading": say("O Chess Coach está aberto"),
+        "text": say("Ele aparece no seu navegador. Deixe esta janela minimizada enquanto usa.") + "\n" + url,
+        "open": say("Abrir no navegador"), "quit": say("Encerrar"),
+    }, on_open=lambda: webbrowser.open(url), alive=thread.is_alive)
+    if not thread.is_alive():
+        sys.exit(say("O Chess Coach parou por causa de um erro. Abra o programa de novo."))
+    server.should_exit = True  # fecha os motores antes de sair
+    thread.join(10)
 
 
 def main():
@@ -252,6 +304,8 @@ def main():
             time.sleep(0.5)
 
     threading.Thread(target=open_when_ready, daemon=True).start()
+    if WINDOWED:
+        return serve_with_window(port, url)
     if FROZEN:
         import uvicorn
         from app.server import app
@@ -274,7 +328,11 @@ if __name__ == "__main__":
         main()
     except SystemExit as exc:
         # Sem isto, a janela do executável fecharia antes de dar para ler o aviso.
-        if FROZEN and exc.code:
+        if WINDOWED and exc.code:
+            from app import window
+
+            window.message(str(exc.code))
+        elif FROZEN and exc.code:
             print(exc.code)
             input(say("Aperte Enter para fechar."))
         sys.exit(exc.code if not FROZEN else bool(exc.code))

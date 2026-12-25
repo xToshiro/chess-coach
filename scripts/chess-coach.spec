@@ -18,7 +18,8 @@ a = Analysis(
 )
 pyz = PYZ(a.pure)
 look = dict(
-    name="ChessCoach", console=True, upx=False,
+    name="ChessCoach", console=not WINDOWS,  # no Windows, app/window.py mostra que está rodando
+    upx=False,
     icon=os.path.join(ROOT, "scripts", "icon.ico") if WINDOWS else None,
     version=INFO if WINDOWS else None,
 )

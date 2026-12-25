@@ -20,6 +20,13 @@ jobs:
           PYINSTALLER_COMPILE_BOOTLOADER: "1"
       - run: python scripts/build_exe.py
       - run: python scripts/build_setup.py
+      # Pacote da Microsoft Store: sai sem assinatura, então não vai para Releases. Baixe em Actions e envie à loja.
+      - run: python scripts/build_store.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: microsoft-store
+          path: dist/*.msix
+          if-no-files-found: error
       # A chave é opcional: Settings > Secrets and variables > Actions > VT_API_KEY.
       - run: python scripts/verify_files.py dist/ChessCoachSetup.exe dist/ChessCoach.exe
         env:

@@ -8,7 +8,7 @@ from typing import Any, Callable, Dict, Optional, Tuple
 
 from app.engine import EngineManager, EngineMissing
 from app.installer import EngineSetup
-from app.paths import ENGINE_DIR
+from app.paths import ENGINE_DIR, STORE
 
 _RECKLESS = "https://github.com/codedeliveryservice/Reckless/releases/download/v0.9.0/reckless-"
 _PLENTY = "https://github.com/Yoshie2000/PlentyChess/releases/download/b-v8.0.0/PlentyChess-8.0.0-"
@@ -69,6 +69,8 @@ class RivalSetup(EngineSetup):
 
 
 def _for_this_computer() -> Dict[str, RivalSetup]:
+    if STORE:
+        return {}
     arch = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
     files = {k: r["files"].get((platform.system(), arch)) for k, r in RIVALS.items()}
     return {k: RivalSetup(k, f) for k, f in files.items() if f}

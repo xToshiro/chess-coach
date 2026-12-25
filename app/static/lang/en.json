@@ -1238,5 +1238,12 @@
 "Preferência salva.": "Preference saved.",
 "Suas partidas e seu progresso ficam numa pasta deste computador.": "Your games and progress stay in a folder on this computer.",
 "Suas partidas e seu progresso ficam numa pasta sua, que o OneDrive já sincroniza.": "Your games and progress stay in a folder of yours that OneDrive already syncs.",
-"Última cópia: {0}.": "Last copy: {0}."
+"Última cópia: {0}.": "Last copy: {0}.",
+"Endereço local": "Local address",
+"O programa abre no navegador em {0}, só neste computador.": "The program opens in your browser at {0}, on this computer only.",
+"Porta": "Port",
+"Mude se outro programa usa a mesma porta. Vale na próxima vez que você abrir. Se ela estiver ocupada, o programa usa outra livre. Numa porta nova, a aparência, os sons e o idioma voltam ao padrão; suas partidas continuam.": "Change it if another program uses the same port. It applies the next time you open the program. If the port is busy, the program uses another free one. On a new port, the appearance, sounds and language go back to the defaults; your games stay.",
+"Porta salva. Feche o programa e abra de novo.": "Port saved. Close the program and open it again.",
+"Escolha uma porta entre 1024 e 65535.": "Choose a port between 1024 and 65535.",
+"Os navegadores bloqueiam essa porta. Escolha outra.": "Browsers block that port. Choose another one."
 }

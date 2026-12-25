@@ -175,9 +175,9 @@ async function aboutPage() {
   const [{ version }, p] = await Promise.all([api("/about"), api("/prefs")]);
   const link = (url, text) => h`<a href="${url}" target="_blank" rel="noopener">${text}</a>`;
   put(main, h`<div class="page about-page"><header><h1>Sobre o Chess Coach</h1><p class="muted">Versão ${version}</p></header>
-    <section class="panel"><h2>Atualização</h2><div id="update"><button>Procurar nova versão</button></div>
+    ${p.store ? "" : h`<section class="panel"><h2>Atualização</h2><div id="update"><button>Procurar nova versão</button></div>
       <label><input type="checkbox" name="updates" ${p.updates ? "checked" : ""}> Avisar quando houver versão nova</label>
-      <p class="muted small">Ligado, o programa pergunta ao GitHub qual é a última versão ao abrir. Suas partidas e seu perfil não são enviados.</p></section>
+      <p class="muted small">Ligado, o programa pergunta ao GitHub qual é a última versão ao abrir. Suas partidas e seu perfil não são enviados.</p></section>`}
     <section class="panel"><h2>Objetivo</h2><p>Reunir num só lugar o ciclo inteiro do treino: jogar, ver o que deu errado e por quê, e depois treinar exatamente aquilo.</p>
       <p>Começou como um projeto pessoal, para treinar xadrez nas férias. É gratuito e de código aberto, para que qualquer pessoa possa usar.</p></section>
     <section class="panel"><h2>Criador</h2><p>${asIs("Jairo Ivo")}, ${link("https://github.com/xToshiro", asIs("@xToshiro"))}</p></section>
@@ -193,6 +193,9 @@ async function aboutPage() {
       ${p.onedrive && !p.synced ? h`<label><input type="checkbox" name="backup" ${p.backup ? "checked" : ""}> Guardar uma cópia diária no OneDrive</label>
         <p class="muted small" id="copied">${copied(p)}</p>` : ""}
       <p class="small">${link(REPO + (lang === "pt" ? "/blob/main/PRIVACY.pt-BR.md" : "/blob/main/PRIVACY.md"), "Política de privacidade")}</p></section>
+    <section class="panel"><h2>Endereço local</h2><p>${tx`O programa abre no navegador em ${asIs(location.host)}, só neste computador.`}</p>
+      <form id="port" class="row"><label>Porta <input type="number" name="port" min="1024" max="65535" step="1" required value="${p.port}"></label><button>Salvar</button></form>
+      <p class="muted small">Mude se outro programa usa a mesma porta. Vale na próxima vez que você abrir. Se ela estiver ocupada, o programa usa outra livre. Numa porta nova, a aparência, os sons e o idioma voltam ao padrão; suas partidas continuam.</p></section>
     <section class="panel"><h2>Feito com</h2><ul>
       <li>${link("https://stockfishchess.org/", asIs("Stockfish"))} (GPL-3.0)</li>
       <li>${link("https://github.com/niklasf/python-chess", asIs("python-chess"))} (GPL-3.0), com as peças de Colin M.L. Burnett</li>
@@ -205,8 +208,9 @@ async function aboutPage() {
       toast("Preferência salva.");
     } catch (e) { c.checked = !c.checked; throw e; }
   }));
+  $("#port").onsubmit = e => { e.preventDefault(); guard(async () => { await api("/port", { port: +e.target.port.value }); toast("Porta salva. Feche o programa e abra de novo."); })(); };
   $("#folder").onclick = guard(() => api("/folder", {}));
-  $("button", box).onclick = guard(async e => {
+  if (box) $("button", box).onclick = guard(async e => {
     e.target.disabled = true;
     const u = await api("/update?now=true").finally(() => { e.target.disabled = false; });
     if (!u.latest) throw new Error("Não consegui falar com o GitHub. Confira sua internet.");

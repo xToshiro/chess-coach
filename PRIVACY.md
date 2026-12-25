@@ -23,6 +23,8 @@ If that folder is inside OneDrive, Windows syncs it to your own account. If it i
 
 As with any internet access, these services see your IP address and follow their own policies: [GitHub](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement), [Lichess](https://lichess.org/privacy), [chess.com](https://www.chess.com/legal/privacy), [PyPI](https://policies.python.org/pypi.org/Privacy-Notice/) and [Microsoft](https://privacy.microsoft.com/privacystatement), for OneDrive.
 
+The Microsoft Store version already includes Stockfish and is updated by the store, so the first two rows do not apply to it.
+
 **Turning off the version notice:** uncheck it in the installer or in **About**. After that, the program only asks when you click the button.
 
 ## Playing with a friend

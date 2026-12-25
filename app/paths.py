@@ -89,6 +89,9 @@ def _previous() -> List[Path]:
 
 _data, LOCAL_DIR, BLOCKED_DIR = locate(INSTALL)
 DATA_DIR = Path(os.environ.get("CHESS_COACH_DATA") or _data)
+# A versão da Microsoft Store traz o Stockfish, não baixa programas e é atualizada pela loja.
+STORE = bool(INSTALL.get("store"))
+BUNDLED_ENGINE = _BESIDE / "engine" / "stockfish.exe" if STORE else None
 # O que dá para baixar de novo fica fora de Documentos, para não ocupar o OneDrive.
 CACHE_DIR = LOCAL_DIR if INSTALL else DATA_DIR
 ENGINE_DIR = LOCAL_DIR / "engine"

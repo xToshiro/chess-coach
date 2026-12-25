@@ -50,6 +50,21 @@ def put(key: str, value: bool) -> None:
     _save(**{key: {"value": value, "initial": initial(key)}})
 
 
+PORT = 8765
+# Portas que os navegadores se recusam a abrir.
+UNSAFE = {1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080}
+
+
+def port() -> int:
+    """A porta que o programa tenta primeiro ao abrir (iniciar.py)."""
+    value = paths.read_json(paths.CONFIG_PATH).get("port")
+    return value if type(value) is int and 1024 <= value <= 65535 else PORT
+
+
+def put_port(value: int) -> None:
+    _save(port=value)
+
+
 # --- Cópia no OneDrive -----------------------------------------------------------
 
 
@@ -123,7 +138,7 @@ def watch() -> None:
 def view() -> Dict[str, Any]:
     drive, done = onedrive(), copies()
     return {
-        "updates": get("updates"), "backup": get("backup"), "folder": str(paths.DATA_DIR),
+        "store": paths.STORE, "port": port(), "updates": get("updates"), "backup": get("backup"), "folder": str(paths.DATA_DIR),
         "blocked": str(paths.BLOCKED_DIR) if paths.BLOCKED_DIR else None,
         "onedrive": str(drive / "Chess Coach" / "backup") if drive else None, "synced": synced(),
         "last": datetime.fromtimestamp(done[-1].stat().st_mtime).isoformat(timespec="minutes") if done else None,

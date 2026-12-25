@@ -8,7 +8,7 @@ import time
 from typing import Any, Dict, Optional, Tuple
 
 from app import installer, prefs
-from app.paths import FROZEN, INSTALL
+from app.paths import FROZEN, INSTALL, STORE
 
 LATEST = "https://api.github.com/repos/xToshiro/chess-coach/releases/latest"
 FRESH = 24 * 3600
@@ -43,6 +43,8 @@ def latest(current: str) -> Optional[str]:
 def check(current: str, now: bool = False) -> Dict[str, Any]:
     """Com o aviso desligado, só pergunta quando a pessoa pede (`now`)."""
     global _found
+    if STORE:
+        return {"current": current, "latest": None, "newer": False, "kind": "store"}
     kind = "installed" if INSTALL else "exe" if FROZEN else "source"
     if not now and not prefs.get("updates"):
         return {"current": current, "latest": None, "newer": False, "kind": kind}

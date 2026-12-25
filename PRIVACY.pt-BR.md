@@ -23,6 +23,8 @@ Se a pasta estiver dentro do OneDrive, o Windows a sincroniza com a sua própria
 
 Como em qualquer acesso à internet, esses serviços veem seu endereço IP e seguem as próprias políticas: [GitHub](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement), [Lichess](https://lichess.org/privacy), [chess.com](https://www.chess.com/legal/privacy), [PyPI](https://policies.python.org/pypi.org/Privacy-Notice/) e [Microsoft](https://privacy.microsoft.com/privacystatement), no caso do OneDrive.
 
+A versão da Microsoft Store já traz o Stockfish e é atualizada pela loja, então as duas primeiras linhas não valem para ela.
+
 **Para desligar o aviso de versão:** desmarque a opção no instalador ou no **Sobre**. Depois disso, o programa só pergunta quando você clica no botão.
 
 ## Jogar com um amigo

@@ -318,6 +318,26 @@ class RatedTest(unittest.TestCase):
         with self.assertRaises(HTTPException):
             srv.api_undo(s["id"])
 
+    def test_clock_stops_while_the_program_is_closed(self):
+        s = self.versus()
+        for uci in ("e2e4", "e7e5"):
+            s = store.load_session(s["id"])
+            before, board = srv.clock_view(s), srv.board_at(s)
+            srv.add_move(s, board, chess.Move.from_uci(uci))
+            srv.press_clock(s, before)
+            store.save_session(s)
+        raw = store.load_session(s["id"])
+        raw["clock"].update(since=raw["clock"]["since"] - 9999, white=100.0)
+        store.save_session(raw)
+        with mock.patch.object(srv, "RUN", "outra abertura"):
+            got = srv.api_session(s["id"])
+            self.assertEqual((got["status"], got["clock_now"]["running"]), ("active", "white"))
+            self.assertAlmostEqual(got["clock_now"]["white"], 100, delta=1)
+            raw = store.load_session(s["id"])
+            raw["clock"]["since"] -= 30  # de volta à partida, o tempo corre
+            store.save_session(raw)
+            self.assertAlmostEqual(srv.api_session(s["id"])["clock_now"]["white"], 70, delta=1)
+
     def test_clock_counts_and_flag_falls(self):
         s = self.versus(time="3+2")
         s = move(s, "e2e4")
@@ -464,6 +484,12 @@ class UpdateTest(unittest.TestCase):
         with mock.patch.object(installer, "open_url", side_effect=OSError()):
             self.assertFalse(updates.check("2.9.0", True)["newer"])
 
+    def test_store_version_never_asks(self):
+        with mock.patch.object(updates, "STORE", True):
+            got = self.ask({"tag_name": "v3.0.0", "assets": []})
+        self.assertEqual((got["kind"], got["newer"]), ("store", False))
+        self.get.assert_not_called()
+
     def test_version_of_the_program_is_a_number(self):
         self.assertTrue(updates.number(srv.app.version))
 
@@ -514,6 +540,25 @@ class DataFolderTest(unittest.TestCase):
         (folder / "sessions").mkdir(parents=True, exist_ok=True)
         (folder / "sessions" / f"{name}.json").write_text("{}", encoding="utf-8")
         (folder / "mestres.db").write_text("cache", encoding="utf-8")
+
+    def test_port(self):
+        self.assertEqual(prefs.port(), 8765)
+        for wrong in (80, 70000, 6667):
+            with self.assertRaises(HTTPException):
+                srv.api_port(srv.PortRequest(port=wrong))
+        prefs.put("updates", False)
+        self.assertEqual(srv.api_port(srv.PortRequest(port=9321))["port"], 9321)
+        self.assertFalse(prefs.get("updates"))  # as outras escolhas ficam
+        with mock.patch.object(iniciar, "CONFIG", paths.CONFIG_PATH):
+            self.assertEqual(iniciar.chosen_port(), [9321])
+            with mock.patch.object(iniciar.socket, "socket"), mock.patch.object(iniciar, "running", return_value=False):
+                self.assertEqual(iniciar.pick_port(), 9321)
+            busy = mock.MagicMock()  # aberto na porta antiga: volta para ela em vez de abrir outro
+            busy.return_value.__enter__.return_value.bind.side_effect = lambda a: (_ for _ in ()).throw(OSError()) if a[1] == 8765 else None
+            with mock.patch.object(iniciar.socket, "socket", busy), mock.patch.object(iniciar, "running", return_value=True):
+                self.assertEqual(iniciar.pick_port(), -8765)
+            paths.CONFIG_PATH.write_text('{"port": "x"}', encoding="utf-8")
+            self.assertEqual((iniciar.chosen_port(), prefs.port()), ([], 8765))
 
     def test_where_the_data_goes(self):
         docs = self.docs / "Chess Coach"

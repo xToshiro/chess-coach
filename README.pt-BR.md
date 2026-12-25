@@ -45,7 +45,7 @@ Se o resultado for igual, o arquivo é o que o GitHub gerou. Quando houver um li
 
 ### Na primeira vez
 
-O navegador abre logo e mostra o que falta: as dependências (só na versão pelo código) e o download do [Stockfish 19](https://stockfishchess.org/) oficial, que pode levar alguns minutos. Enquanto ele baixa, você já pode fazer a configuração inicial e usar o que não depende do motor. A janela do terminal só mantém o programa aberto; para encerrar, feche-a.
+O navegador abre logo e mostra o que falta: as dependências (só na versão pelo código) e o download do [Stockfish 19](https://stockfishchess.org/) oficial, que pode levar alguns minutos. Enquanto ele baixa, você já pode fazer a configuração inicial e usar o que não depende do motor. Uma janelinha mostra que o programa está rodando (no Linux, no macOS e na versão pelo código, é o terminal). Para encerrar, feche-a: a partida em andamento fica salva, e o relógio para até você voltar.
 
 Na versão pelo código, as dependências ficam em `.chess-coach`, na sua pasta de usuário, e não dentro do projeto. Assim você pode copiar ou sincronizar a pasta do projeto entre computadores: cada um prepara o próprio ambiente na primeira vez e o recria se algo quebrar.
 
@@ -125,6 +125,8 @@ Em **Aparência**, escolha um tema escuro (Índigo, Grafite), um claro (Claro, P
 
 ![Tela de aparência no tema claro](docs/images/themes.png)
 
+Se outro programa já usa a porta 8765, escolha outra em **Sobre > Endereço local**. Se a porta estiver ocupada, o programa procura outra livre sozinho.
+
 ### E mais
 
 - **Suas partidas do chess.com e do Lichess:** em **Análise**, escreva seu usuário e importe as últimas partidas. O treinador revisa, e seus erros viram problemas. Só o nome de usuário é enviado, e só para o site escolhido.
@@ -202,6 +204,7 @@ python tests/check_colors.py            # confere o contraste de cada tema e tab
 python scripts/texts.py es             # lista os textos sem tradução para o espanhol
 python scripts/build_exe.py             # gera o executável (exige pyinstaller)
 python scripts/build_setup.py           # gera o instalador do Windows (exige Inno Setup 6)
+python scripts/build_store.py           # gera o pacote da Microsoft Store (exige o SDK do Windows)
 python scripts/verify_files.py <arquivos> # hashes e links do VirusTotal, usado ao publicar
 python app/coach_cli.py live            # posição atual no terminal
 python app/coach_cli.py fen "<FEN>"     # analisa uma posição

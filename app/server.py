@@ -166,12 +166,21 @@ def setup_game(s: Dict[str, Any], time_id: str, chess960: bool) -> None:
         number = random.choice([n for n in range(960) if n != 518])  # 518 é a posição clássica
         s["initial_fen"] = chess.Board.from_chess960_pos(number).fen()
     if "initial" in pace:
-        s["clock"] = {"initial": pace["initial"], "inc": pace["inc"], "since": time.time(),
+        s["clock"] = {"initial": pace["initial"], "inc": pace["inc"], "since": time.time(), "run": RUN,
                       "white": float(pace["initial"]), "black": float(pace["initial"])}
     s["label"] = ", ".join(([pace["name"]] if "initial" in pace else []) + (["Chess960"] if chess960 else []))
 
 
 # --- Relógio -------------------------------------------------------------------
+
+RUN = secrets.token_hex(8)  # esta abertura do programa: com ele fechado, o relógio para
+
+
+def resume_clock(s: Dict[str, Any]) -> None:
+    """Ao voltar a uma partida depois de fechar o programa, a vez recomeça com o tempo do último lance."""
+    if s["status"] == "active" and s.get("clock") and s["clock"].get("run") != RUN:
+        s["clock"].update(since=time.time(), run=RUN)
+        store.save_session(s)
 
 
 def clock_view(s: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -183,7 +192,7 @@ def clock_view(s: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     absent = s["kind"] == "friend" and not (ROOM and ROOM.session == s["id"] and ROOM.guest)
     if s["status"] == "active" and len(s["moves"]) >= 2 and not absent:
         turn = other_side(s["moves"][-1]["color"])
-        out[turn] = max(0.0, c[turn] - (time.time() - c["since"]))
+        out[turn] = max(0.0, c[turn] - (time.time() - c["since"] if c.get("run") == RUN else 0))
         out["running"] = turn
     return out
 
@@ -193,7 +202,7 @@ def press_clock(s: Dict[str, Any], before: Optional[Dict[str, Any]]) -> None:
     if not before:
         return
     c, mover = s["clock"], s["moves"][-1]["color"]
-    c["white"], c["black"], c["since"] = before["white"], before["black"], time.time()
+    c.update(white=before["white"], black=before["black"], since=time.time(), run=RUN)
     if before["running"]:
         c[mover] += c["inc"]
     s["moves"][-1]["clock"] = {"white": c["white"], "black": c["black"]}
@@ -548,6 +557,10 @@ class AnalyzeRequest(BaseModel):
     time_limit: float = 0.8
 
 
+class PortRequest(BaseModel):
+    port: int
+
+
 class PrefsRequest(BaseModel):
     updates: Optional[bool] = None
     backup: Optional[bool] = None
@@ -832,6 +845,16 @@ def api_prefs_set(req: PrefsRequest) -> Dict[str, Any]:
     return prefs.view()
 
 
+@app.post("/api/port")
+def api_port(req: PortRequest) -> Dict[str, Any]:
+    if not 1024 <= req.port <= 65535:
+        raise bad("Escolha uma porta entre 1024 e 65535.")
+    if req.port in prefs.UNSAFE:
+        raise bad("Os navegadores bloqueiam essa porta. Escolha outra.")
+    prefs.put_port(req.port)
+    return prefs.view()
+
+
 @app.post("/api/folder")
 def api_folder() -> Dict[str, Any]:
     """Abre a pasta dos dados no Windows; nos outros sistemas a tela só mostra o caminho."""
@@ -1078,6 +1101,7 @@ def api_sessions() -> List[Dict[str, Any]]:
 def api_session(sid: str) -> Dict[str, Any]:
     with store.LOCK:
         s = store.load_session(sid)
+        resume_clock(s)
         flag_fell(s)
         rush_over(s)
         return view(s)
@@ -1420,7 +1444,7 @@ def api_undo(sid: str) -> Dict[str, Any]:
             if s.get("clock"):
                 full = s["clock"]["initial"]
                 last = s["moves"][-1].get("clock") if s["moves"] else None
-                s["clock"].update(last or {"white": full, "black": full}, since=time.time())
+                s["clock"].update(last or {"white": full, "black": full}, since=time.time(), run=RUN)
         s["checkpoints"] = [c for c in s.get("checkpoints", []) if c["ply"] <= len(s["moves"])]
         store.save_session(s)
         return view(s)
@@ -2165,7 +2189,7 @@ def guest_join(req: JoinRequest) -> Dict[str, Any]:
         room.seen = time.monotonic()
         s["names"]["guest"] = room.guest
         if s.get("clock"):
-            s["clock"]["since"] = time.time()  # o tempo ficou parado enquanto não havia convidado
+            s["clock"].update(since=time.time(), run=RUN)  # o tempo ficou parado enquanto não havia convidado
         s["title"] = f"Partida com {room.guest}"
         store.save_session(s)
         return {"token": room.token}

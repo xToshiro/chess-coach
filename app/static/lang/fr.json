@@ -1247,5 +1247,12 @@
 "Preferência salva.": "Préférence enregistrée.",
 "Suas partidas e seu progresso ficam numa pasta deste computador.": "Vos parties et vos progrès restent dans un dossier de cet ordinateur.",
 "Suas partidas e seu progresso ficam numa pasta sua, que o OneDrive já sincroniza.": "Vos parties et vos progrès restent dans un de vos dossiers, déjà synchronisé par OneDrive.",
-"Última cópia: {0}.": "Dernière copie : {0}."
+"Última cópia: {0}.": "Dernière copie : {0}.",
+"Endereço local": "Adresse locale",
+"O programa abre no navegador em {0}, só neste computador.": "Le programme s'ouvre dans le navigateur à l'adresse {0}, uniquement sur cet ordinateur.",
+"Porta": "Port",
+"Mude se outro programa usa a mesma porta. Vale na próxima vez que você abrir. Se ela estiver ocupada, o programa usa outra livre. Numa porta nova, a aparência, os sons e o idioma voltam ao padrão; suas partidas continuam.": "Changez-le si un autre programme utilise le même port. Le changement s'applique à la prochaine ouverture. Si le port est occupé, le programme en utilise un autre libre. Sur un nouveau port, l'apparence, les sons et la langue reviennent aux valeurs par défaut ; vos parties restent.",
+"Porta salva. Feche o programa e abra de novo.": "Port enregistré. Fermez le programme et rouvrez-le.",
+"Escolha uma porta entre 1024 e 65535.": "Choisissez un port entre 1024 et 65535.",
+"Os navegadores bloqueiam essa porta. Escolha outra.": "Les navigateurs bloquent ce port. Choisissez-en un autre."
 }

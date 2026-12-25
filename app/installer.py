@@ -14,7 +14,7 @@ import zipfile
 from typing import Any, Callable, Dict, Tuple
 
 from app.engine import EngineManager
-from app.paths import ENGINE_DIR, FROZEN
+from app.paths import ENGINE_DIR, FROZEN, STORE
 
 RELEASE = "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/"
 # (sistema, processador) -> arquivo oficial e SHA-256 publicado com ele
@@ -118,6 +118,8 @@ class EngineSetup:
         try:
             # Abre o motor de verdade: um executável de outro sistema existe, mas não roda.
             if not self.engine.works():
+                if STORE:
+                    raise SetupError("start")
                 self.status = "downloading"
                 self._download()
                 if not self.engine.works():

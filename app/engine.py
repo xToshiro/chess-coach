@@ -13,7 +13,10 @@ from typing import Any, Callable, Dict, List, Optional
 import chess
 import chess.engine
 
-from app.paths import ENGINE_DIR
+from app.paths import BUNDLED_ENGINE, ENGINE_DIR, FROZEN
+
+# Sem terminal, o Windows abriria uma janela preta para cada motor.
+HIDDEN = {"creationflags": 0x08000000} if FROZEN and os.name == "nt" else {}
 
 
 class EngineMissing(FileNotFoundError):
@@ -25,6 +28,8 @@ def find_stockfish() -> Path:
     if env and Path(env).is_file():
         return Path(env)
     suffix = ".exe" if os.name == "nt" else ""
+    if BUNDLED_ENGINE:
+        return BUNDLED_ENGINE
     found = sorted(
         p for p in ENGINE_DIR.rglob("stockfish*") if p.is_file() and p.suffix == suffix and os.access(p, os.X_OK)
     )
@@ -70,7 +75,7 @@ class EngineManager:
         if self.engine is None:
             path = self.find()
             try:
-                self.engine = chess.engine.SimpleEngine.popen_uci(str(path))
+                self.engine = chess.engine.SimpleEngine.popen_uci(str(path), **HIDDEN)
             except OSError as exc:
                 raise EngineMissing(str(exc)) from exc
             self.engine_name = self.engine.id.get("name", "Stockfish")

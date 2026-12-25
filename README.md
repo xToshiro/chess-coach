@@ -45,7 +45,7 @@ If they match, the file is the one GitHub built. When the notes have a VirusTota
 
 ### On the first run
 
-The browser opens right away and shows what is missing: the dependencies (source code version only) and the download of the official [Stockfish 19](https://stockfishchess.org/), which can take a few minutes. While it downloads, you can do the initial setup and use whatever does not need the engine. The terminal window only keeps the program running; close it to quit.
+The browser opens right away and shows what is missing: the dependencies (source code version only) and the download of the official [Stockfish 19](https://stockfishchess.org/), which can take a few minutes. While it downloads, you can do the initial setup and use whatever does not need the engine. A small window shows that the program is running (on Linux, macOS and in the source code version, it is the terminal). Close it to quit: the game in progress is saved, and the clock stops until you come back.
 
 In the source code version, dependencies are stored in `.chess-coach` in your user folder, not inside the project. You can copy or sync the project folder between computers: each one prepares its own environment on the first run, and rebuilds it if it ever breaks.
 
@@ -125,6 +125,8 @@ In **Appearance**, choose a dark theme (*Indigo*, *Graphite*), a light one (*Lig
 
 ![Appearance page in the light theme](docs/images/en/themes.png)
 
+If another program already uses port 8765, choose a different one in **About > Local address**. If the port is busy, the program finds a free one by itself.
+
 ### More
 
 - **Your chess.com and Lichess games**: in **Analysis**, type your username and import your latest games. The coach reviews them, and your mistakes become puzzles. Only the username is sent, and only to the site you pick.
@@ -202,6 +204,7 @@ python tests/check_colors.py            # checks contrast in every theme and boa
 python scripts/texts.py es             # lists texts with no Spanish translation
 python scripts/build_exe.py             # builds the executable (requires pyinstaller)
 python scripts/build_setup.py           # builds the Windows installer (needs Inno Setup 6)
+python scripts/build_store.py           # builds the Microsoft Store package (needs the Windows SDK)
 python scripts/verify_files.py <files>  # hashes and VirusTotal links, used when publishing
 python app/coach_cli.py live            # current position in the terminal
 python app/coach_cli.py fen "<FEN>"     # analyses a position
